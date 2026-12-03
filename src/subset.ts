@@ -60,6 +60,26 @@ export interface Subset {
   summary: string
 }
 
+/** A font file and what it covers. */
+interface FontFile {
+  buffer: Buffer
+  font: Font
+}
+
+/** A face whose font file was loaded, with its unicode-range and weight range parsed. */
+interface KnownFace extends Omit<Face, 'weight'> {
+  ranges: number[][]
+  weight: readonly [number, number]
+}
+
+/** Per font file: characters, features, and the values each axis is drawn at (null: keep the axis). */
+interface FileUsage {
+  chars: Set<number>
+  features: Set<string>
+  axes: Map<string, Set<number> | null>
+}
+type Usage = Map<string, FileUsage>
+
 /**
  * @param sources Emitted font (relative to the base, like `assets/…`) → source path.
  * @param dir Where the subsets are written.
@@ -71,17 +91,34 @@ export async function subset(
   dir: string,
   warn: (message: string) => void,
 ): Promise<Subset[]> {
-  const { convert } = await import('fontverter')
-  const hb = await import('harfbuzzjs')
-  const subsetFont = (await import('subset-font')).default
-
   // The build with the subsets swaps fonts by file name, which must then name a single font.
   const names = new Map<string, number>()
   for (const source of new Set(sources.values())) {
     names.set(path.basename(source), (names.get(path.basename(source)) ?? 0) + 1)
   }
 
-  const files = new Map<string, { buffer: Buffer; font: Font }>()
+  const files = await loadFonts(faces, sources)
+  const usage = attribute(texts, knownFaces(faces, files), files)
+
+  const results: Subset[] = []
+  for (const [url, used] of usage) {
+    const source = sources.get(url)!
+    const name = path.basename(source)
+    if (names.get(name)! > 1) {
+      warn(`vite-subfont: kept ${url} whole, as another font is also named ${name}`)
+      continue
+    }
+    const result = await writeSubset(files.get(url)!, used, source, path.join(dir, name))
+    if (result) results.push(result)
+  }
+  return results.sort((a, b) => a.summary.localeCompare(b.summary))
+}
+
+/** Reads each face's font file, keyed by URL in the order the faces name them. */
+async function loadFonts(faces: Face[], sources: Map<string, string>) {
+  const { convert } = await import('fontverter')
+  const hb = await import('harfbuzzjs')
+  const files = new Map<string, FontFile>()
   for (const url of new Set(faces.map((face) => face.url))) {
     const source = sources.get(url)
     if (!source) continue
@@ -92,6 +129,10 @@ export async function subset(
       font: { unicodes: new Set(face.collectUnicodes()), axes: face.getAxisInfos() },
     })
   }
+  return files
+}
+
+function knownFaces(faces: Face[], files: Map<string, FontFile>): KnownFace[] {
   const ranges = (face: Face) =>
     face.unicodeRange
       ? [...face.unicodeRange.matchAll(/U\+([\da-f?]+)(?:-([\da-f]+))?/gi)].map(([, from, to]) => [
@@ -99,68 +140,69 @@ export async function subset(
           parseInt((to ?? from).replaceAll('?', 'f'), 16),
         ])
       : [[0, 0x10ffff]]
-  const known = faces
+  return faces
     .filter((face) => files.has(face.url))
     .map((face) => {
       const [min, max = min] = face.weight.split(' ').map(Number)
       return { ...face, ranges: ranges(face), weight: [min, max] as const }
     })
-  type KnownFace = (typeof known)[number]
-  const covers = (face: KnownFace, cp: number) =>
-    face.ranges.some(([from, to]) => from <= cp && cp <= to)
+}
 
-  /** Per font file: characters, features, and the values each axis is drawn at (null: keep the axis). */
-  const usage = new Map<
-    string,
-    { chars: Set<number>; features: Set<string>; axes: Map<string, Set<number> | null> }
-  >()
+/** A texts key's font properties, the features they turn on and the axis values they set. */
+function parseFontProps(key: string) {
+  const [
+    family,
+    weight,
+    style,
+    size,
+    stretch,
+    opticalSizing,
+    variationSettings,
+    variant,
+    featureSettings,
+  ] = JSON.parse(key) as FontProps
+  const props = {
+    families: family.split(/,\s*/).map((name) => name.replace(/^["']|["']$/g, '')),
+    weight: Number(weight),
+    italic: style !== 'normal',
+  }
+  const settings: Record<string, number> = Object.fromEntries(
+    [...variationSettings.matchAll(/["'](\w{4})["']\s+(-?[\d.]+)/g)].map(([, tag, value]) => [
+      tag,
+      Number(value),
+    ]),
+  )
+  const features = [
+    ...variant.split(' ').flatMap((value) => variantFeatures[value] ?? []),
+    ...[...featureSettings.matchAll(/"(\w{4})"(?:\s+(\w+))?/g)]
+      .filter(([, , value]) => value !== '0' && value !== 'off')
+      .map(([, tag]) => tag),
+  ]
+  /** The value the browser sets an axis to, or null for ital, slnt and custom axes. */
+  const axisValue = (tag: string, face: KnownFace, axisDefault: number) => {
+    if (tag in settings) return settings[tag]
+    if (tag === 'wght') return clamp(props.weight, ...face.weight)
+    if (tag === 'wdth') return parseFloat(stretch)
+    if (tag === 'opsz') return opticalSizing === 'auto' ? parseFloat(size) : axisDefault
+    return null
+  }
+  return { props, features, axisValue }
+}
+
+/** Attributes each character to the font file drawing it, with the features and axis values it is drawn with. */
+function attribute(texts: Texts, known: KnownFace[], files: Map<string, FontFile>): Usage {
+  const usage: Usage = new Map()
   for (const [key, chars] of texts) {
-    const [
-      family,
-      weight,
-      style,
-      size,
-      stretch,
-      opticalSizing,
-      variationSettings,
-      variant,
-      featureSettings,
-    ] = JSON.parse(key) as FontProps
-    const props = {
-      families: family.split(/,\s*/).map((name) => name.replace(/^["']|["']$/g, '')),
-      weight: Number(weight),
-      italic: style !== 'normal',
-    }
-    const settings: Record<string, number> = Object.fromEntries(
-      [...variationSettings.matchAll(/["'](\w{4})["']\s+(-?[\d.]+)/g)].map(([, tag, value]) => [
-        tag,
-        Number(value),
-      ]),
-    )
-    const features = [
-      ...variant.split(' ').flatMap((value) => variantFeatures[value] ?? []),
-      ...[...featureSettings.matchAll(/"(\w{4})"(?:\s+(\w+))?/g)]
-        .filter(([, , value]) => value !== '0' && value !== 'off')
-        .map(([, tag]) => tag),
-    ]
-    /** The value the browser sets an axis to, or null for ital, slnt and custom axes. */
-    const axisValue = (tag: string, face: KnownFace, axisDefault: number) => {
-      if (tag in settings) return settings[tag]
-      if (tag === 'wght') return clamp(props.weight, ...face.weight)
-      if (tag === 'wdth') return parseFloat(stretch)
-      if (tag === 'opsz') return opticalSizing === 'auto' ? parseFloat(size) : axisDefault
-      return null
-    }
-
+    const { props, features, axisValue } = parseFontProps(key)
     for (const char of chars) {
       const cp = char.codePointAt(0)!
       if (cp < 0x20) continue
-      const { face, missed } = pick(props, cp)
+      const { face, missed } = pick(known, files, props, cp)
       // Downloaded for this character but without it: their subsets keep no characters.
-      for (const { url } of missed) usageOf(url)
+      for (const { url } of missed) usageOf(usage, url)
       if (!face) continue
       const { font } = files.get(face.url)!
-      const used = usageOf(face.url)
+      const used = usageOf(usage, face.url)
       used.chars.add(cp)
       for (const feature of features) used.features.add(feature)
       if (cp === 0x2044) for (const feature of fractionFeatures) used.features.add(feature)
@@ -173,74 +215,83 @@ export async function subset(
       }
     }
   }
+  return usage
+}
 
-  function usageOf(url: string) {
-    const used = usage.get(url) ?? { chars: new Set(), features: new Set(), axes: new Map() }
-    return usage.set(url, used).get(url)!
-  }
+function usageOf(usage: Usage, url: string) {
+  const used = usage.get(url) ?? { chars: new Set(), features: new Set(), axes: new Map() }
+  return usage.set(url, used).get(url)!
+}
 
-  /**
-   * The face a character is drawn with, and the ones the browser downloads before it because their
-   * unicode-range covers the character but their file lacks it. Like browsers, it checks families
-   * in order and a family's later @font-face rules first.
-   */
-  function pick(
-    { families, weight, italic }: { families: string[]; weight: number; italic: boolean },
-    cp: number,
-  ): { face?: KnownFace; missed: KnownFace[] } {
-    const missed: KnownFace[] = []
-    for (const name of families) {
-      const candidates = known.filter((face) => face.family === name && covers(face, cp)).reverse()
-      const styled = candidates.filter((face) => (face.style !== 'normal') === italic)
-      const list = styled.length ? styled : candidates
-      const weighted = list.filter((f) => f.weight[0] <= weight && weight <= f.weight[1])
-      for (const face of weighted.length ? weighted : list) {
-        if (files.get(face.url)!.font.unicodes.has(cp)) return { face, missed }
-        missed.push(face)
-      }
-    }
-    return { missed }
-  }
+const covers = (face: KnownFace, cp: number) =>
+  face.ranges.some(([from, to]) => from <= cp && cp <= to)
 
-  const results: Subset[] = []
-  for (const [url, used] of usage) {
-    const { buffer, font } = files.get(url)!
-    const source = sources.get(url)!
-    const name = path.basename(source)
-    if (names.get(name)! > 1) {
-      warn(`vite-subfont: kept ${url} whole, as another font is also named ${name}`)
-      continue
+/**
+ * The face a character is drawn with, and the ones the browser downloads before it because their
+ * unicode-range covers the character but their file lacks it. Like browsers, it checks families
+ * in order and a family's later @font-face rules first.
+ */
+function pick(
+  known: KnownFace[],
+  files: Map<string, FontFile>,
+  { families, weight, italic }: { families: string[]; weight: number; italic: boolean },
+  cp: number,
+): { face?: KnownFace; missed: KnownFace[] } {
+  const missed: KnownFace[] = []
+  for (const name of families) {
+    const candidates = known.filter((face) => face.family === name && covers(face, cp)).reverse()
+    const styled = candidates.filter((face) => (face.style !== 'normal') === italic)
+    const list = styled.length ? styled : candidates
+    const weighted = list.filter((f) => f.weight[0] <= weight && weight <= f.weight[1])
+    for (const face of weighted.length ? weighted : list) {
+      if (files.get(face.url)!.font.unicodes.has(cp)) return { face, missed }
+      missed.push(face)
     }
-    const variationAxes: Record<string, number | { min: number; max: number }> = {}
-    for (const [tag, values] of used.axes) {
-      if (!values) continue
-      const axis = font.axes[tag]
-      const min = Math.min(...values)
-      const max = Math.max(...values)
-      if (min <= axis.min && max >= axis.max) continue
-      variationAxes[tag] = min === max ? min : { min, max }
-    }
-    // Chrome rejects a font without characters; one outside its unicode-range is never drawn.
-    const chars = used.chars.size ? used.chars : [Math.min(...font.unicodes)]
-    const output = await subsetFont(buffer, String.fromCodePoint(...chars), {
-      variationAxes,
-      keepFeatures: [...defaultFeatures, ...used.features],
-      // Chrome also rejects an empty glyf table, as when the characters are spaces.
-      notdefOutline: true,
-    })
-    if (output.length >= buffer.length) continue
-    const file = path.join(dir, name)
-    await fs.writeFile(file, output, { flag: 'wx' })
-    const axes = Object.entries(variationAxes).map(([tag, v]) =>
-      typeof v === 'number' ? `${tag} ${v}` : `${tag} ${v.min}–${v.max}`,
-    )
-    results.push({
-      source,
-      subset: file,
-      summary: `  ${name}  ${kb(buffer.length)} → ${kb(output.length)}  (${[`${used.chars.size} chars`, ...axes].join(', ')})`,
-    })
   }
-  return results.sort((a, b) => a.summary.localeCompare(b.summary))
+  return { missed }
+}
+
+/** The axes to narrow: to the values drawn, unless they span the whole axis or it is kept. */
+function narrowedAxes(axes: FileUsage['axes'], font: Font) {
+  const variationAxes: Record<string, number | { min: number; max: number }> = {}
+  for (const [tag, values] of axes) {
+    if (!values) continue
+    const axis = font.axes[tag]
+    const min = Math.min(...values)
+    const max = Math.max(...values)
+    if (min <= axis.min && max >= axis.max) continue
+    variationAxes[tag] = min === max ? min : { min, max }
+  }
+  return variationAxes
+}
+
+/** Writes the subset to `file`, unless it is no smaller than the original. */
+async function writeSubset(
+  { buffer, font }: FontFile,
+  used: FileUsage,
+  source: string,
+  file: string,
+): Promise<Subset | undefined> {
+  const subsetFont = (await import('subset-font')).default
+  const variationAxes = narrowedAxes(used.axes, font)
+  // Chrome rejects a font without characters; one outside its unicode-range is never drawn.
+  const chars = used.chars.size ? used.chars : [Math.min(...font.unicodes)]
+  const output = await subsetFont(buffer, String.fromCodePoint(...chars), {
+    variationAxes,
+    keepFeatures: [...defaultFeatures, ...used.features],
+    // Chrome also rejects an empty glyf table, as when the characters are spaces.
+    notdefOutline: true,
+  })
+  if (output.length >= buffer.length) return
+  await fs.writeFile(file, output, { flag: 'wx' })
+  const axes = Object.entries(variationAxes).map(([tag, v]) =>
+    typeof v === 'number' ? `${tag} ${v}` : `${tag} ${v.min}–${v.max}`,
+  )
+  return {
+    source,
+    subset: file,
+    summary: `  ${path.basename(file)}  ${kb(buffer.length)} → ${kb(output.length)}  (${[`${used.chars.size} chars`, ...axes].join(', ')})`,
+  }
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)
