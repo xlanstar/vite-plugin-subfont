@@ -234,6 +234,8 @@ describe('manually declared fonts', () => {
   ])(
     'subsets identical fonts at $names once, to the characters of both',
     async ({ names, texts }) => {
+      // Named after the first path, whichever order Rolldown lists them in.
+      expect(emitted.get(names[0])).toHaveLength(1)
       const [before, ...rest] = names.flatMap((name) => original.get(name) ?? [])
       expect(before).toBeDefined()
       expect(rest).toEqual([])

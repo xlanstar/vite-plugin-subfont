@@ -55,8 +55,9 @@ export function subfont(options: SubfontOptions = {}): Plugin {
         if (file.type !== 'asset' || !fontRE.test(file.fileName)) continue
         // Fonts a plugin emits without a source file can't be swapped.
         if (!file.originalFileNames.length) continue
-        // Identical files are emitted once, from all their paths.
-        const paths = file.originalFileNames.map((name) => path.resolve(config.root, name))
+        // Identical files are emitted once, from all their paths, in no set order: sorted, as the
+        // subset is named after the first.
+        const paths = file.originalFileNames.map((name) => path.resolve(config.root, name)).sort()
         for (const source of paths) {
           if (subsets && source in subsets) this.error(`${source} was not replaced by its subset`)
         }
