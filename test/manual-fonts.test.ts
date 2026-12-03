@@ -211,7 +211,7 @@ describe('manually declared fonts', () => {
     expect(files).toHaveLength(2)
     for (const file of files) {
       expect(output).toContain(
-        `vite-subfont: kept assets/${file} whole, as another font is also named dup.woff2`,
+        `vite-plugin-subfont: kept assets/${file} whole, as another font is also named dup.woff2`,
       )
     }
     expect([...emitted.get('dup.woff2')!].sort()).toEqual([...files].sort())

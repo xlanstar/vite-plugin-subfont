@@ -63,7 +63,7 @@ beforeAll(async () => {
 
 describe('subfont', () => {
   test('logs a report per subset font', () => {
-    expect(report).toContain('vite-subfont:')
+    expect(report).toContain('vite-plugin-subfont:')
     expect(report).toMatch(/inter-latin-wght-normal\.woff2 .* → .*\(24 chars, wght 400–700\)/)
     expect(report).toMatch(
       /source-serif-4-latin-opsz-normal\.woff2 .* → .*\(30 chars, wght 400–600, opsz 24–56\)/,
@@ -189,6 +189,6 @@ describe('subfont', () => {
       { root: fixture, configFile: false, logLevel: 'silent', plugins: [subfont()] },
       null,
     )
-    await expect(builder.buildApp()).rejects.toThrow('vite-subfont needs a Vite config file')
+    await expect(builder.buildApp()).rejects.toThrow('vite-plugin-subfont needs a Vite config file')
   })
 })

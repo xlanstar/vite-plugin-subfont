@@ -111,7 +111,7 @@ export async function subset(
       .map((source) => path.basename(source))
       .find((name) => names.get(name)!.size > 1)
     if (shared) {
-      warn(`vite-subfont: kept ${url} whole, as another font is also named ${shared}`)
+      warn(`vite-plugin-subfont: kept ${url} whole, as another font is also named ${shared}`)
       continue
     }
     const name = path.basename(paths[0])

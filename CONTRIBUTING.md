@@ -51,7 +51,7 @@ To force a version, add a `Release-As: X.Y.Z` footer to a commit.
 2. Mark it as released for release-please:
    `gh release create v0.1.0 --target <published commit> --title v0.1.0 --notes "Initial release"`.
 3. On npmjs.com, under the package's Settings → Trusted Publisher, add GitHub Actions with
-   repository `xLanStar/vite-subfont`, workflow `release.yml` and environment `npm`. Then set
+   repository `xLanStar/vite-plugin-subfont`, workflow `release.yml` and environment `npm`. Then set
    Publishing access to "Require two-factor authentication and disallow tokens".
 4. On GitHub, under Settings → Actions → General, allow GitHub Actions to create and approve pull
    requests, so release-please can open its PR.

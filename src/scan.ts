@@ -27,7 +27,7 @@ export interface Face {
   url: string
 }
 
-const origin = 'http://vite-subfont.test'
+const origin = 'http://vite-plugin-subfont.test'
 
 /**
  * @param base The build's `base`; pages and assets are served under it.
@@ -90,7 +90,7 @@ async function launch(): Promise<Browser> {
     playwright = await import('playwright')
   } catch (error) {
     throw new Error(
-      'vite-subfont needs Playwright: install the `playwright` package, then run `npx playwright install chromium`.',
+      'vite-plugin-subfont needs Playwright: install the `playwright` package, then run `npx playwright install chromium`.',
       { cause: error },
     )
   }
@@ -98,7 +98,7 @@ async function launch(): Promise<Browser> {
     return await playwright.chromium.launch()
   } catch (error) {
     throw new Error(
-      'vite-subfont could not launch Chromium. Install it with `npx playwright install chromium` ' +
+      'vite-plugin-subfont could not launch Chromium. Install it with `npx playwright install chromium` ' +
         '(in Docker: `npx playwright install --with-deps --only-shell chromium`).\n' +
         (error instanceof Error ? error.message : String(error)),
       { cause: error },

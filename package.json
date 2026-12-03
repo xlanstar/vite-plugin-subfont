@@ -1,5 +1,5 @@
 {
-  "name": "vite-subfont",
+  "name": "vite-plugin-subfont",
   "version": "0.1.0",
   "description": "Vite plugin that subsets the fonts your build emits to the characters, weights, optical sizes and OpenType features its HTML pages actually render, measured in Chromium.",
   "keywords": [
@@ -13,13 +13,13 @@
     "vite-plugin",
     "woff2"
   ],
-  "homepage": "https://github.com/xLanStar/vite-subfont#readme",
-  "bugs": "https://github.com/xLanStar/vite-subfont/issues",
+  "homepage": "https://github.com/xLanStar/vite-plugin-subfont#readme",
+  "bugs": "https://github.com/xLanStar/vite-plugin-subfont/issues",
   "license": "MIT",
   "author": "xlanstar <danny95624268@gmail.com>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/xLanStar/vite-subfont.git"
+    "url": "git+https://github.com/xLanStar/vite-plugin-subfont.git"
   },
   "files": [
     "dist"

@@ -1,4 +1,4 @@
-# vite-subfont
+# vite-plugin-subfont
 
 A Vite plugin that shrinks every font your build emits to what your pages actually render: the
 characters, the weight/width/optical-size ranges and the OpenType features. It loads the built
@@ -6,7 +6,7 @@ HTML pages in Chromium, records the text drawn with each font, subsets the fonts
 builds again with the subsets in place of the originals.
 
 ```
-vite-subfont:
+vite-plugin-subfont:
   inter-latin-wght-normal.woff2  47.1 KiB → 10.1 KiB  (64 chars, wght 400–700)
   source-serif-4-latin-opsz-normal.woff2  119.5 KiB → 25.1 KiB  (57 chars, wght 400–500, opsz 16–60)
   noto-sans-tc-105-wght-normal.woff2  60.9 KiB → 1.0 KiB  (0 chars)
@@ -18,7 +18,7 @@ and frameworks that prerender during `vite build`, such as TanStack Start.
 ## Install
 
 ```sh
-npm i -D vite-subfont playwright
+npm i -D vite-plugin-subfont playwright
 npx playwright install chromium
 ```
 
@@ -36,7 +36,7 @@ npx playwright install --with-deps --only-shell chromium
 ```ts
 // vite.config.ts
 import { defineConfig } from 'vite'
-import subfont from 'vite-subfont'
+import subfont from 'vite-plugin-subfont'
 
 export default defineConfig({
   plugins: [subfont({ click: '[role="tab"], [aria-expanded]' })],

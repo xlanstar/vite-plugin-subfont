@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "vite-subfont",
+      "name": "vite-plugin-subfont",
       "dependencies": {
         "fontverter": "^2.1.0",
         "harfbuzzjs": "^1.6.4",

@@ -17,7 +17,7 @@
   "packages": {
     ".": {
       "release-type": "node",
-      "package-name": "vite-subfont"
+      "package-name": "vite-plugin-subfont"
     }
   }
 }

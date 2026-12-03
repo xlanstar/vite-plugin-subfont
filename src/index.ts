@@ -34,7 +34,7 @@ export function subfont(options: SubfontOptions = {}): Plugin {
   const sources = new Map<string, string[]>()
 
   return {
-    name: 'vite-subfont',
+    name: 'vite-plugin-subfont',
     apply: 'build',
     enforce: 'post',
     config() {
@@ -80,7 +80,7 @@ export function subfont(options: SubfontOptions = {}): Plugin {
         if (!client) return
         const outDir = path.resolve(config.root, client.config.build.outDir)
         const { faces, texts } = await scan(outDir, client.config.base, options.click)
-        const dir = path.join(config.cacheDir, 'vite-subfont')
+        const dir = path.join(config.cacheDir, 'vite-plugin-subfont')
         await fs.rm(dir, { recursive: true, force: true })
         await fs.mkdir(dir, { recursive: true })
         const results = await subset(faces, texts, sources, dir, (message) =>
@@ -92,7 +92,7 @@ export function subfont(options: SubfontOptions = {}): Plugin {
           results.flatMap((r) => r.sources.map((source) => [source, r.subset])),
         )
         await rebuild(config.root, inlineConfig, swaps)
-        config.logger.info('vite-subfont:')
+        config.logger.info('vite-plugin-subfont:')
         for (const r of results) config.logger.info(r.summary)
       },
     },
@@ -105,7 +105,7 @@ export default subfont
 function rebuildConfig(config: ResolvedConfig): InlineConfig {
   if (!config.configFile) {
     throw new Error(
-      'vite-subfont needs a Vite config file: it builds again in a new process, which loads the plugins from it.',
+      'vite-plugin-subfont needs a Vite config file: it builds again in a new process, which loads the plugins from it.',
     )
   }
   assertPlainData(config.inlineConfig, 'inlineConfig')
@@ -130,7 +130,8 @@ async function rebuild(root: string, inlineConfig: InlineConfig, subsets: Record
     stdio: 'inherit',
   })
   const [code] = await once(child, 'close')
-  if (code !== 0) throw new Error(`vite-subfont: the build with the subsets exited with ${code}`)
+  if (code !== 0)
+    throw new Error(`vite-plugin-subfont: the build with the subsets exited with ${code}`)
 }
 
 /** The inline config reaches the new process as JSON, so it can only hold plain data. */
@@ -146,7 +147,7 @@ function assertPlainData(value: unknown, at: string) {
     return
   }
   throw new Error(
-    `vite-subfont builds again in a new process, which cannot receive \`${at}\` (not plain data). Move it to the config file.`,
+    `vite-plugin-subfont builds again in a new process, which cannot receive \`${at}\` (not plain data). Move it to the config file.`,
   )
 }
 
