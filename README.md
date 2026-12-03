@@ -88,6 +88,9 @@ which loads the plugins from it.
   that passes plugins or other non-JSON values inline is rejected.
 - Two emitted fonts with the same file name can't be told apart when swapping, so they are kept
   whole (with a warning).
+- The swap goes by file name in every environment, so a font that shares its name with a subset
+  but is not emitted to the client (inlined under `build.assetsInlineLimit`, or only used by a
+  server environment) is swapped for that subset too. Give your font files unique names.
 
 ## License
 
