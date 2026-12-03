@@ -229,7 +229,9 @@ describe('subfont', () => {
       })
     } finally {
       child.kill()
+      const kill = setTimeout(() => child.kill('SIGKILL'), 10_000)
       await closed
+      clearTimeout(kill)
     }
     output = stripVTControlCharacters(output)
     expect(output).toContain('vite-plugin-subfont: skipped in watch mode')
