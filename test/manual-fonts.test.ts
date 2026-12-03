@@ -1,0 +1,218 @@
+import { execFile } from 'node:child_process'
+import fs from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify, stripVTControlCharacters } from 'node:util'
+import { convert } from 'fontverter'
+import * as hb from 'harfbuzzjs'
+import { chromium } from 'playwright'
+import subsetFont from 'subset-font'
+import { beforeAll, describe, expect, test } from 'vitest'
+import { resolveFile } from '../dist/scan.js'
+
+// Builds test/fixture-manual, whose own CSS declares @font-face rules for font files in its
+// source tree, one per format the plugin subsets. The fonts are generated here from the OFL fonts
+// in devDependencies, so no font file is committed.
+
+const fixture = fileURLToPath(new URL('fixture-manual/', import.meta.url))
+const require = createRequire(import.meta.url)
+const vite = path.join(path.dirname(require.resolve('vite/package.json')), 'bin/vite.js')
+
+const fontsource = (file: string) =>
+  fs.readFile(require.resolve(`@fontsource-variable/${file}.woff2`))
+const sfnt = async (buffer: Buffer) => new hb.Face(new hb.Blob(await convert(buffer, 'sfnt')))
+
+/** A static font: the variable font pinned at `axes`, with all its characters. */
+async function instance(buffer: Buffer, axes: Record<string, number>) {
+  const text = String.fromCodePoint(...(await sfnt(buffer)).collectUnicodes())
+  return subsetFont(buffer, text, { variationAxes: axes })
+}
+
+/** The fixture's font files (relative to it) and their contents. Vite emits identical files once, so each differs. */
+async function generate(): Promise<Record<string, Buffer>> {
+  const inter = await fontsource('inter/files/inter-latin-wght-normal')
+  const serif = await fontsource('source-serif-4/files/source-serif-4-latin-opsz-normal')
+  return {
+    // Inter, wght 100–900.
+    'fonts/manual.ttf': await convert(inter, 'truetype'),
+    // Source Serif 4, wght 200–900 and opsz 8–60. node_modules has no CFF-flavoured ('OTTO')
+    // font to build it from, so it is TrueType outlines named .otf; the plugin, HarfBuzz and
+    // Chromium go by the contents, not the extension.
+    'fonts/manual.otf': await convert(serif, 'truetype'),
+    'fonts/manual.woff': await convert(await instance(inter, { wght: 400 }), 'woff'),
+    'fonts/manual.woff2': await fontsource('source-serif-4/files/source-serif-4-latin-wght-normal'),
+  }
+}
+
+/** Per format: its file, signature, the texts drawn with it, and its axes [min, max] before and after. */
+const formats = [
+  {
+    file: 'manual.ttf',
+    signature: '\x00\x01\x00\x00',
+    texts: ['Truetype ', 'Bold'],
+    sourceAxes: { wght: [100, 900] },
+    // Text 400, <b> 700.
+    axes: { wght: [400, 700] },
+    summary: '12 chars, wght 400–700',
+  },
+  {
+    // TrueType outlines, see generate(); a CFF font would stay 'OTTO', as hb-subset keeps the
+    // outline format and subset-font writes the format it was given.
+    file: 'manual.otf',
+    signature: '\x00\x01\x00\x00',
+    texts: ['Opentype', 'Small cff'],
+    sourceAxes: { wght: [200, 900], opsz: [8, 60] },
+    // h1 600 at 40px, p 400 at 16px.
+    axes: { wght: [400, 600], opsz: [16, 40] },
+    summary: '13 chars, wght 400–600, opsz 16–40',
+  },
+  {
+    // Static from the start.
+    file: 'manual.woff',
+    signature: 'wOFF',
+    texts: ['Woff static'],
+    sourceAxes: {},
+    axes: {},
+    summary: '9 chars',
+  },
+  {
+    // Drawn at a single weight, so wght is pinned and the subset is static.
+    file: 'manual.woff2',
+    signature: 'wOF2',
+    texts: ['Woff2 pinned'],
+    sourceAxes: { wght: [200, 900] },
+    axes: {},
+    summary: '10 chars, wght 500',
+  },
+]
+
+/** Fonts in dist/assets by name without the hash: `manual.ttf` → [`manual-Ab12Cd34.ttf`]. */
+const byName = (files: string[]) => {
+  const names = new Map<string, string[]>()
+  for (const file of files) {
+    const match = /^(.+)-[\w-]{8}(\.(?:woff2?|ttf|otf))$/.exec(file)
+    if (!match) continue
+    const name = match[1] + match[2]
+    names.set(name, [...(names.get(name) ?? []), file])
+  }
+  return names
+}
+
+const signature = (buffer: Buffer) => buffer.toString('latin1', 0, 4)
+const sorted = (face: hb.Face) =>
+  [...face.collectUnicodes()].map((cp) => String.fromCodePoint(cp)).sort()
+const axes = (face: hb.Face) =>
+  Object.fromEntries(
+    Object.entries(face.getAxisInfos()).map(([tag, { min, max }]) => [tag, [min, max]]),
+  )
+
+let sources: Record<string, Buffer>
+/** Both streams of the build: Vite logs warnings to stderr. */
+let output: string
+/** The first build's fonts, listed in its report, by name. */
+let original: Map<string, string[]>
+/** The fonts the build with the subsets emitted, by name. */
+let emitted: Map<string, string[]>
+
+const read = (file: string) => fs.readFile(path.join(fixture, 'dist/assets', file))
+
+beforeAll(async () => {
+  for (const dir of ['dist', 'fonts']) {
+    await fs.rm(path.join(fixture, dir), { recursive: true, force: true })
+  }
+  sources = await generate()
+  for (const [file, buffer] of Object.entries(sources)) {
+    await fs.mkdir(path.dirname(path.join(fixture, file)), { recursive: true })
+    await fs.writeFile(path.join(fixture, file), buffer)
+  }
+  const { stdout, stderr } = await promisify(execFile)(process.execPath, [vite, 'build'], {
+    cwd: fixture,
+  })
+  output = stripVTControlCharacters(stdout + stderr)
+  // The build with the subsets logs warnings only, so the files listed are the first build's.
+  original = byName([...output.matchAll(/dist\/assets\/(\S+)/g)].map(([, file]) => file))
+  emitted = byName(await fs.readdir(path.join(fixture, 'dist/assets')))
+})
+
+describe('manually declared fonts', () => {
+  test.for(formats)('logs a report for $file', ({ file, summary }) => {
+    expect(output).toMatch(new RegExp(`${file.replace('.', '\\.')} .* → .*\\(${summary}\\)`))
+  })
+
+  test.for(formats)(
+    'replaces $file with a smaller one of the same format, under a new name',
+    async ({ file, signature: expected }) => {
+      const source = sources[`fonts/${file}`]
+      expect(signature(source)).toBe(expected)
+      expect(original.get(file)).toHaveLength(1)
+      expect(emitted.get(file)).toHaveLength(1)
+      expect(emitted.get(file)).not.toEqual(original.get(file))
+      const subset = await read(emitted.get(file)![0])
+      expect(subset.length).toBeLessThan(source.length / 4)
+      expect(signature(subset)).toBe(expected)
+    },
+  )
+
+  test.for(formats)('keeps exactly the characters drawn with $file', async ({ file, texts }) => {
+    const face = await sfnt(await read(emitted.get(file)![0]))
+    expect(sorted(face)).toEqual([...new Set(texts.join(''))].sort())
+  })
+
+  test.for(formats)(
+    'narrows the axes of $file to the values drawn',
+    async ({ file, sourceAxes, axes: expected }) => {
+      expect(axes(await sfnt(sources[`fonts/${file}`]))).toEqual(sourceAxes)
+      expect(axes(await sfnt(await read(emitted.get(file)![0])))).toEqual(expected)
+    },
+  )
+
+  test('Chromium draws every text with the web fonts', async () => {
+    const outDir = path.join(fixture, 'dist')
+    const browser = await chromium.launch()
+    try {
+      const context = await browser.newContext()
+      const missing: string[] = []
+      await context.route('**/*', async (route) => {
+        const { pathname } = new URL(route.request().url())
+        const file = await resolveFile(outDir, decodeURIComponent(pathname))
+        if (file) return route.fulfill({ path: file })
+        missing.push(pathname)
+        return route.fulfill({ status: 404 })
+      })
+      const page = await context.newPage()
+      const cdp = await context.newCDPSession(page)
+      await page.goto('http://fixture.test/', { waitUntil: 'networkidle' })
+      await page.evaluate(() => document.fonts.ready)
+      await cdp.send('DOM.enable')
+      await cdp.send('CSS.enable')
+      const { root } = await cdp.send('DOM.getDocument', { depth: -1 })
+      const elements: (typeof root)[] = []
+      const walk = (node: typeof root) => {
+        const children = node.children ?? []
+        if (children.some((child) => child.nodeType === 3 && child.nodeValue.trim())) {
+          elements.push(node)
+        }
+        children.forEach(walk)
+      }
+      walk(root)
+      const drawn: string[] = []
+      for (const node of elements) {
+        if (node.nodeName === 'TITLE') continue
+        const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId: node.nodeId })
+        const text = node
+          .children!.map((child) => child.nodeValue)
+          .join('')
+          .trim()
+        drawn.push(text)
+        for (const font of fonts) {
+          expect(font.isCustomFont, `${text}: ${font.familyName}`).toBe(true)
+        }
+      }
+      expect(drawn).toEqual(expect.arrayContaining(['Truetype', 'Bold', 'Woff2 pinned']))
+      expect(missing).toEqual([])
+    } finally {
+      await browser.close()
+    }
+  })
+})

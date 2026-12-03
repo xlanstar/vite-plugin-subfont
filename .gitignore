@@ -1,3 +1,6 @@
 node_modules
 dist
 test/fixture/dist*
+test/fixture-manual/dist
+test/fixture-manual/fonts
+test/fixture-manual/.vite
