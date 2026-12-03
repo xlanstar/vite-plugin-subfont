@@ -168,6 +168,7 @@ describe('subfont', () => {
             .join('')
             .trim()
           drawn.push(text)
+          expect(fonts.length, `${text}: fonts`).toBeGreaterThan(0)
           for (const font of fonts) {
             expect(font.isCustomFont, `${text}: ${font.familyName}`).toBe(true)
             families.add(font.familyName)

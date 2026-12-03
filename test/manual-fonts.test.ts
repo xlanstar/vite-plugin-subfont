@@ -250,7 +250,25 @@ describe('manually declared fonts', () => {
     },
   )
 
-  test('Chromium draws every text with the web fonts', async () => {
+  test('Chromium draws every text with its web font', async () => {
+    // The family each text's font file names, so a text drawn with another's file fails.
+    const families: Record<string, string> = {
+      Truetype: 'Inter',
+      Bold: 'Inter',
+      Opentype: 'Source Serif 4',
+      'Small cff': 'Source Serif 4',
+      'Woff static': 'Inter',
+      'Woff2 pinned': 'Source Serif 4',
+      Fallback: 'Inter',
+      Public: 'Inter',
+      'Dup A': 'Inter',
+      'Dup B': 'Source Serif 4',
+      Query: 'Source Serif 4',
+      'Same A': 'Inter',
+      'Same B': 'Inter',
+      'Twin A': 'Source Serif 4',
+      'Twin B': 'Source Serif 4',
+    }
     const outDir = path.join(fixture, 'dist')
     const browser = await chromium.launch()
     try {
@@ -290,13 +308,13 @@ describe('manually declared fonts', () => {
           .join('')
           .trim()
         drawn.push(text)
+        expect(fonts.length, `${text}: fonts`).toBeGreaterThan(0)
         for (const font of fonts) {
           expect(font.isCustomFont, `${text}: ${font.familyName}`).toBe(true)
+          expect(font.familyName, `${text}: family`).toBe(families[text])
         }
       }
-      expect(drawn).toEqual(
-        expect.arrayContaining(['Truetype', 'Bold', 'Woff2 pinned', 'Public', 'Dup A', 'Query']),
-      )
+      expect(drawn.sort()).toEqual(Object.keys(families).sort())
       // The first url() it supports: the woff2.
       expect(requested).toContain(`/assets/${emitted.get('fallback.woff2')![0]}`)
       expect(requested).not.toContain(`/assets/${emitted.get('fallback.ttf')![0]}`)
