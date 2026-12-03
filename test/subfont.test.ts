@@ -12,8 +12,8 @@ import { beforeAll, describe, expect, test } from 'vitest'
 import subfont from '../dist/index.js'
 import { resolveFile } from '../dist/scan.js'
 
-// Builds test/fixture without and with the plugin (FIXTURE_BASELINE, see its vite.config.ts)
-// and inspects what the plugin emitted.
+// Builds test/fixture without and with the plugin (FIXTURE_BASELINE, see its vite.config.ts),
+// and with Vite's builder (FIXTURE_BUILDER), and inspects what the plugin emitted.
 
 const fixture = fileURLToPath(new URL('fixture/', import.meta.url))
 const vite = path.join(
@@ -23,10 +23,15 @@ const vite = path.join(
 const inter = 'inter-latin-wght-normal'
 const serif = 'source-serif-4-latin-opsz-normal'
 
-async function build(baseline: boolean) {
+async function build(variant?: 'FIXTURE_BASELINE' | 'FIXTURE_BUILDER') {
   const { stdout } = await promisify(execFile)(process.execPath, [vite, 'build'], {
     cwd: fixture,
-    env: { ...process.env, FIXTURE_BASELINE: baseline ? '1' : '' },
+    env: {
+      ...process.env,
+      FIXTURE_BASELINE: '',
+      FIXTURE_BUILDER: '',
+      ...(variant && { [variant]: '1' }),
+    },
   })
   return stdout
 }
@@ -49,14 +54,21 @@ async function open(file: string) {
 const chars = (...texts: string[]) => [...new Set(texts.join(''))].sort()
 
 let report: string
+let builderReport: string
 let baseline: Map<string, string>
 let subset: Map<string, string>
 
 beforeAll(async () => {
-  await fs.rm(path.join(fixture, 'dist'), { recursive: true, force: true })
-  await fs.rm(path.join(fixture, 'dist-baseline'), { recursive: true, force: true })
-  await build(true)
-  report = await build(false)
+  for (const outDir of ['dist', 'dist-baseline', 'dist-builder', 'dist-builder-ssr']) {
+    await fs.rm(path.join(fixture, outDir), { recursive: true, force: true })
+  }
+  // The builder's build has its own cacheDir and outDirs, so it runs alongside the others.
+  const builds = await Promise.all([
+    build('FIXTURE_BASELINE').then(() => build()),
+    build('FIXTURE_BUILDER'),
+  ])
+  report = builds[0]
+  builderReport = builds[1]
   baseline = await fonts('dist-baseline')
   subset = await fonts('dist')
 })
@@ -184,6 +196,17 @@ describe('subfont', () => {
     } finally {
       await browser.close()
     }
+  })
+
+  test('subsets the fonts with a builder, whose environments resolve the config again', async () => {
+    expect(builderReport).toMatch(
+      /inter-latin-wght-normal\.woff2 .* → .*\(24 chars, wght 400–700\)/,
+    )
+    const fromBuilder = await fonts('dist-builder')
+    expect(fromBuilder.get(inter)).not.toBe(baseline.get(inter))
+    expect(fromBuilder).toEqual(subset)
+    // The server environment was built too.
+    await fs.access(path.join(fixture, 'dist-builder-ssr/main.js'))
   })
 
   test('fails before building without a config file', async () => {

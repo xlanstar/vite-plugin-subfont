@@ -5,3 +5,4 @@ test/fixture-manual/dist
 test/fixture-manual/fonts
 test/fixture-manual/public
 test/fixture-manual/.vite
+test/fixture/.vite-builder

@@ -29,14 +29,18 @@ const fontRE = /\.(woff2?|ttf|otf)$/
 
 export function subfont(options: SubfontOptions = {}): Plugin {
   const subsets = process.env[env] && (JSON.parse(process.env[env]) as Record<string, string>)
-  let config: ResolvedConfig
   /** Emitted font (relative to the base, like `assets/…`) → its source paths. */
   const sources = new Map<string, string[]>()
+  /** Whether generateBundle ran for a client build, which then reaches buildApp. */
+  let sawClient = false
 
   return {
     name: 'vite-plugin-subfont',
     apply: 'build',
     enforce: 'post',
+    // With a builder, each environment resolves the config again, with new instances of the
+    // plugins but shared ones: the fonts the client build records must reach buildApp.
+    sharedDuringBuild: true,
     config() {
       if (!subsets) return
       // CSS url()s only go through aliases, not plugin resolveId hooks.
@@ -46,11 +50,10 @@ export function subfont(options: SubfontOptions = {}): Plugin {
       }))
       return { resolve: { alias } }
     },
-    configResolved(resolved) {
-      config = resolved
-    },
     generateBundle(_, bundle) {
-      if (this.environment.config.consumer !== 'client') return
+      const { config } = this.environment
+      if (config.consumer !== 'client') return
+      sawClient = true
       for (const file of Object.values(bundle)) {
         if (file.type !== 'asset' || !fontRE.test(file.fileName)) continue
         // Fonts a plugin emits without a source file can't be swapped.
@@ -68,6 +71,8 @@ export function subfont(options: SubfontOptions = {}): Plugin {
       order: 'post',
       async handler(builder) {
         if (subsets) return
+        // Not configResolved's: shared, the plugin gets each environment's config there.
+        const { config } = builder
         const inlineConfig = rebuildConfig(config)
         // Unless a framework's builder.buildApp built them, Vite builds every environment after
         // the post hooks; build them now, the way it would.
@@ -79,6 +84,12 @@ export function subfont(options: SubfontOptions = {}): Plugin {
           builder.environments.client ??
           environments.find((environment) => environment.config.consumer === 'client')
         if (!client) return
+        if (client.isBuilt && !sawClient) {
+          config.logger.warn(
+            `vite-plugin-subfont: no font was subset, as the ${client.name} build didn't share this instance of the plugin`,
+          )
+          return
+        }
         const outDir = path.resolve(config.root, client.config.build.outDir)
         const { faces, texts } = await scan(outDir, client.config.base, options.click)
         const dir = path.join(config.cacheDir, 'vite-plugin-subfont')
