@@ -132,8 +132,6 @@ function rebuildConfig(config: ResolvedConfig): InlineConfig {
   assertPlainData(config.inlineConfig, 'inlineConfig')
   return {
     ...config.inlineConfig,
-    // `vite build --watch` passes it there; the build with the subsets must finish.
-    build: { ...config.inlineConfig.build, watch: undefined },
     configFile: config.configFile,
     mode: config.mode,
     logLevel:
