@@ -5,6 +5,7 @@
   src: url('./fonts/manual.ttf') format('truetype');
   font-weight: 100 900;
 }
+/* TrueType outlines in an .otf file, see test/manual-fonts.test.ts. */
 @font-face {
   font-family: 'Manual OTF';
   src: url('./fonts/manual.otf') format('opentype');

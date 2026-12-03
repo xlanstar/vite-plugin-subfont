@@ -76,7 +76,7 @@ const formats = [
     // outline format and subset-font writes the format it was given.
     file: 'manual.otf',
     signature: '\x00\x01\x00\x00',
-    texts: ['Opentype', 'Small cff'],
+    texts: ['Opentype', 'Small otf'],
     sourceAxes: { wght: [200, 900], opsz: [8, 60] },
     // h1 600 at 40px, p 400 at 16px.
     axes: { wght: [400, 600], opsz: [16, 40] },
@@ -256,7 +256,7 @@ describe('manually declared fonts', () => {
       Truetype: 'Inter',
       Bold: 'Inter',
       Opentype: 'Source Serif 4',
-      'Small cff': 'Source Serif 4',
+      'Small otf': 'Source Serif 4',
       'Woff static': 'Inter',
       'Woff2 pinned': 'Source Serif 4',
       Fallback: 'Inter',
