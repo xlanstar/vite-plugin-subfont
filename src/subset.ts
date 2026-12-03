@@ -53,9 +53,9 @@ interface Font {
 }
 
 export interface Subset {
-  /** The original font's path. */
-  source: string
-  /** The subset's path, with the original's file name. */
+  /** The original font's paths: identical files are emitted once. */
+  sources: string[]
+  /** The subset's path, with the first original's file name. */
   subset: string
   summary: string
 }
@@ -81,20 +81,24 @@ interface FileUsage {
 type Usage = Map<string, FileUsage>
 
 /**
- * @param sources Emitted font (relative to the base, like `assets/…`) → source path.
+ * @param sources Emitted font (relative to the base, like `assets/…`) → its source paths.
  * @param dir Where the subsets are written.
  */
 export async function subset(
   faces: Face[],
   texts: Texts,
-  sources: Map<string, string>,
+  sources: Map<string, string[]>,
   dir: string,
   warn: (message: string) => void,
 ): Promise<Subset[]> {
-  // The build with the subsets swaps fonts by file name, which must then name a single font.
-  const names = new Map<string, number>()
-  for (const source of new Set(sources.values())) {
-    names.set(path.basename(source), (names.get(path.basename(source)) ?? 0) + 1)
+  // The build with the subsets swaps fonts by file name, which must then name a single emitted
+  // font: identical files under one name are fine, as they are emitted once.
+  const names = new Map<string, Set<string>>()
+  for (const [url, paths] of sources) {
+    for (const source of paths) {
+      const name = path.basename(source)
+      names.set(name, (names.get(name) ?? new Set()).add(url))
+    }
   }
 
   const files = await loadFonts(faces, sources)
@@ -102,27 +106,30 @@ export async function subset(
 
   const results: Subset[] = []
   for (const [url, used] of usage) {
-    const source = sources.get(url)!
-    const name = path.basename(source)
-    if (names.get(name)! > 1) {
-      warn(`vite-subfont: kept ${url} whole, as another font is also named ${name}`)
+    const paths = sources.get(url)!
+    const shared = paths
+      .map((source) => path.basename(source))
+      .find((name) => names.get(name)!.size > 1)
+    if (shared) {
+      warn(`vite-subfont: kept ${url} whole, as another font is also named ${shared}`)
       continue
     }
-    const result = await writeSubset(files.get(url)!, used, source, path.join(dir, name))
+    const name = path.basename(paths[0])
+    const result = await writeSubset(files.get(url)!, used, paths, path.join(dir, name))
     if (result) results.push(result)
   }
   return results.sort((a, b) => a.summary.localeCompare(b.summary))
 }
 
 /** Reads every face's font file concurrently, keyed by URL in the order the faces name them. */
-async function loadFonts(faces: Face[], sources: Map<string, string>) {
+async function loadFonts(faces: Face[], sources: Map<string, string[]>) {
   const { convert } = await import('fontverter')
   const hb = await import('harfbuzzjs')
   const entries = await Promise.all(
     [...new Set(faces.map((face) => face.url))].map(async (url) => {
-      const source = sources.get(url)
-      if (!source) return []
-      const buffer = await fs.readFile(source)
+      const paths = sources.get(url)
+      if (!paths) return []
+      const buffer = await fs.readFile(paths[0])
       const face = new hb.Face(new hb.Blob(await convert(buffer, 'sfnt')))
       const font: Font = { unicodes: new Set(face.collectUnicodes()), axes: face.getAxisInfos() }
       return [[url, { buffer, font }] as const]
@@ -268,7 +275,7 @@ function narrowedAxes(axes: FileUsage['axes'], font: Font) {
 async function writeSubset(
   { buffer, font }: FontFile,
   used: FileUsage,
-  source: string,
+  sources: string[],
   file: string,
 ): Promise<Subset | undefined> {
   const subsetFont = (await import('subset-font')).default
@@ -287,7 +294,7 @@ async function writeSubset(
     typeof v === 'number' ? `${tag} ${v}` : `${tag} ${v.min}–${v.max}`,
   )
   return {
-    source,
+    sources,
     subset: file,
     summary: `  ${path.basename(file)}  ${kb(buffer.length)} → ${kb(output.length)}  (${[`${used.chars.size} chars`, ...axes].join(', ')})`,
   }

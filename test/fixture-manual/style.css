@@ -44,6 +44,23 @@
   font-family: 'Query';
   src: url('./fonts/query.woff2?v=1') format('woff2');
 }
+/* Identical fonts, with different file names then the same one: Vite emits each pair once. */
+@font-face {
+  font-family: 'Same A';
+  src: url('./fonts/same-a.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Same B';
+  src: url('./fonts/same-b.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Twin A';
+  src: url('./fonts/a/twin.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Twin B';
+  src: url('./fonts/b/twin.woff2') format('woff2');
+}
 
 .ttf {
   font-family: 'Manual TTF';
@@ -76,4 +93,16 @@ h1.otf {
 }
 .query {
   font-family: 'Query';
+}
+.same-a {
+  font-family: 'Same A';
+}
+.same-b {
+  font-family: 'Same B';
+}
+.twin-a {
+  font-family: 'Twin A';
+}
+.twin-b {
+  font-family: 'Twin B';
 }

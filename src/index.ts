@@ -30,8 +30,8 @@ const fontRE = /\.(woff2?|ttf|otf)$/
 export function subfont(options: SubfontOptions = {}): Plugin {
   const subsets = process.env[env] && (JSON.parse(process.env[env]) as Record<string, string>)
   let config: ResolvedConfig
-  /** Emitted font (relative to the base, like `assets/…`) → source path. */
-  const sources = new Map<string, string>()
+  /** Emitted font (relative to the base, like `assets/…`) → its source paths. */
+  const sources = new Map<string, string[]>()
 
   return {
     name: 'vite-subfont',
@@ -54,10 +54,13 @@ export function subfont(options: SubfontOptions = {}): Plugin {
       for (const file of Object.values(bundle)) {
         if (file.type !== 'asset' || !fontRE.test(file.fileName)) continue
         // Fonts a plugin emits without a source file can't be swapped.
-        if (!file.originalFileNames[0]) continue
-        const source = path.resolve(config.root, file.originalFileNames[0])
-        if (subsets && source in subsets) this.error(`${source} was not replaced by its subset`)
-        sources.set(file.fileName, source)
+        if (!file.originalFileNames.length) continue
+        // Identical files are emitted once, from all their paths.
+        const paths = file.originalFileNames.map((name) => path.resolve(config.root, name))
+        for (const source of paths) {
+          if (subsets && source in subsets) this.error(`${source} was not replaced by its subset`)
+        }
+        sources.set(file.fileName, paths)
       }
     },
     buildApp: {
@@ -85,7 +88,9 @@ export function subfont(options: SubfontOptions = {}): Plugin {
         )
         if (!results.length) return
 
-        const swaps = Object.fromEntries(results.map((r) => [r.source, r.subset]))
+        const swaps = Object.fromEntries(
+          results.flatMap((r) => r.sources.map((source) => [source, r.subset])),
+        )
         await rebuild(config.root, inlineConfig, swaps)
         config.logger.info('vite-subfont:')
         for (const r of results) config.logger.info(r.summary)

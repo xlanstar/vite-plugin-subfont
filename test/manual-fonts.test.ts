@@ -29,11 +29,15 @@ async function instance(buffer: Buffer, axes: Record<string, number>) {
   return subsetFont(buffer, text, { variationAxes: axes })
 }
 
-/** The fixture's font files (relative to it) and their contents. Vite emits identical files once, so each differs. */
+/**
+ * The fixture's font files (relative to it) and their contents. Vite emits identical files once,
+ * so each differs, but for the same-* and twin pairs that test it.
+ */
 async function generate(): Promise<Record<string, Buffer>> {
   const inter = await fontsource('inter/files/inter-latin-wght-normal')
   const serif = await fontsource('source-serif-4/files/source-serif-4-latin-opsz-normal')
   const interOpsz = await fontsource('inter/files/inter-latin-opsz-normal')
+  const same = await fontsource('inter/files/inter-latin-opsz-italic')
   return {
     // Inter, wght 100–900.
     'fonts/manual.ttf': await convert(inter, 'truetype'),
@@ -49,6 +53,10 @@ async function generate(): Promise<Record<string, Buffer>> {
     'fonts/a/dup.woff2': await fontsource('inter/files/inter-latin-wght-italic'),
     'fonts/b/dup.woff2': await fontsource('source-serif-4/files/source-serif-4-latin-wght-italic'),
     'fonts/query.woff2': await fontsource('source-serif-4/files/source-serif-4-latin-opsz-italic'),
+    'fonts/same-a.woff2': same,
+    'fonts/same-b.woff2': same,
+    'fonts/a/twin.woff2': serif,
+    'fonts/b/twin.woff2': serif,
   }
 }
 
@@ -219,6 +227,28 @@ describe('manually declared fonts', () => {
     expect(sorted(await sfnt(await read(file)))).toEqual([...new Set('Query')].sort())
     expect(await css()).toContain(`url(/assets/${file}?v=1)`)
   })
+
+  test.for([
+    { names: ['same-a.woff2', 'same-b.woff2'], texts: ['Same A', 'Same B'] },
+    { names: ['twin.woff2'], texts: ['Twin A', 'Twin B'] },
+  ])(
+    'subsets identical fonts at $names once, to the characters of both',
+    async ({ names, texts }) => {
+      const [before, ...rest] = names.flatMap((name) => original.get(name) ?? [])
+      expect(rest).toEqual([])
+      const [file, ...others] = names.flatMap((name) => emitted.get(name) ?? [])
+      expect(others).toEqual([])
+      expect(file).not.toBe(before)
+      expect(sorted(await sfnt(await read(file)))).toEqual([...new Set(texts.join(''))].sort())
+      for (const name of names) expect(output).not.toContain(`also named ${name}`)
+      // Every reference follows the subset, none the original.
+      const dist = path.join(fixture, 'dist')
+      for (const entry of await fs.readdir(dist, { recursive: true })) {
+        if (!/\.(html|css|js)$/.test(entry)) continue
+        expect(await fs.readFile(path.join(dist, entry), 'utf8')).not.toContain(before)
+      }
+    },
+  )
 
   test('Chromium draws every text with the web fonts', async () => {
     const outDir = path.join(fixture, 'dist')
