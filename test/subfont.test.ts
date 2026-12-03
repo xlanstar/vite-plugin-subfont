@@ -72,6 +72,7 @@ describe('subfont', () => {
 
   test('replaces the rendered fonts with smaller ones under new names', async () => {
     for (const name of [inter, serif]) {
+      expect(baseline.get(name)).toBeDefined()
       expect(subset.get(name)).not.toBe(baseline.get(name))
       const original = await fs.stat(path.join(fixture, 'dist-baseline', baseline.get(name)!))
       expect((await open(subset.get(name)!)).size).toBeLessThan(original.size / 4)
@@ -81,6 +82,7 @@ describe('subfont', () => {
       expect(emitted).not.toContain(path.basename(baseline.get(name)!))
     }
     // Unused unicode-range subsets are never downloaded, so they stay as they were.
+    expect(baseline.get('inter-cyrillic-wght-normal')).toBeDefined()
     expect(subset.get('inter-cyrillic-wght-normal')).toBe(
       baseline.get('inter-cyrillic-wght-normal'),
     )

@@ -235,6 +235,7 @@ describe('manually declared fonts', () => {
     'subsets identical fonts at $names once, to the characters of both',
     async ({ names, texts }) => {
       const [before, ...rest] = names.flatMap((name) => original.get(name) ?? [])
+      expect(before).toBeDefined()
       expect(rest).toEqual([])
       const [file, ...others] = names.flatMap((name) => emitted.get(name) ?? [])
       expect(others).toEqual([])
