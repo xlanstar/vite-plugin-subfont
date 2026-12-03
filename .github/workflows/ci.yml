@@ -1,0 +1,30 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # package.json engines allow 20.19+, but vitest needs ^22.12.0 || ^24.0.0 || >=26.0.0.
+        node: [22, 24, 26]
+    name: Node ${{ matrix.node }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bunx playwright install --with-deps chromium
+      # The tests and the fixture's config import the plugin from dist.
+      - run: bun run build
+      - run: bun run check
+      - run: bun run lint
+      - run: bun run fmt:check
+      - run: bun run test
