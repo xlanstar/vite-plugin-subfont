@@ -41,7 +41,7 @@ export function subfont(options: SubfontOptions = {}): Plugin {
       if (!subsets) return
       // CSS url()s only go through aliases, not plugin resolveId hooks.
       const alias = Object.entries(subsets).map(([source, subset]) => ({
-        find: new RegExp(`^(?:[^?]*/)?${escape(path.basename(source))}(\\?.*)?$`),
+        find: new RegExp(`^(?:[^?]*/)?${escapeRegExp(path.basename(source))}(\\?.*)?$`),
         replacement: `${subset}$1`,
       }))
       return { resolve: { alias } }
@@ -145,4 +145,4 @@ function assertPlainData(value: unknown, at: string) {
   )
 }
 
-const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
