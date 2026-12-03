@@ -112,14 +112,21 @@ async function serve(route: Route, outDir: string, baseURL: URL) {
   if (url.origin !== baseURL.origin || !url.pathname.startsWith(baseURL.pathname)) {
     return route.abort()
   }
-  const pathname = decodeURIComponent(url.pathname.slice(baseURL.pathname.length))
+  const file = await resolveFile(
+    outDir,
+    decodeURIComponent(url.pathname.slice(baseURL.pathname.length)),
+  )
+  return route.fulfill(file ? { path: file } : { status: 404 })
+}
+
+/** The file in outDir a static file server answers a URL path with: `a`, `a/index.html` or `a.html`. */
+export async function resolveFile(outDir: string, pathname: string): Promise<string | undefined> {
   for (const candidate of [pathname, path.join(pathname, 'index.html'), `${pathname}.html`]) {
     const file = path.join(outDir, candidate)
     if (file.startsWith(outDir + path.sep) && (await fs.stat(file).catch(() => null))?.isFile()) {
-      return route.fulfill({ path: file })
+      return file
     }
   }
-  return route.fulfill({ status: 404 })
 }
 
 /** Every HTML file, as a URL path relative to the base: `a/index.html` → `a`, `a.html` → `a`. */

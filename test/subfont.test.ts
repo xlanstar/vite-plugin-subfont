@@ -10,6 +10,7 @@ import { chromium } from 'playwright'
 import { createBuilder } from 'vite'
 import { beforeAll, describe, expect, test } from 'vitest'
 import subfont from '../dist/index.js'
+import { resolveFile } from '../dist/scan.js'
 
 // Builds test/fixture without and with the plugin (FIXTURE_BASELINE, see its vite.config.ts)
 // and inspects what the plugin emitted.
@@ -134,12 +135,8 @@ describe('subfont', () => {
       const missing: string[] = []
       await context.route('**/*', async (route) => {
         const { pathname } = new URL(route.request().url())
-        for (const file of [pathname, path.join(pathname, 'index.html')]) {
-          const resolved = path.join(outDir, file)
-          if ((await fs.stat(resolved).catch(() => null))?.isFile()) {
-            return route.fulfill({ path: resolved })
-          }
-        }
+        const file = await resolveFile(outDir, decodeURIComponent(pathname))
+        if (file) return route.fulfill({ path: file })
         missing.push(pathname)
         return route.fulfill({ status: 404 })
       })
