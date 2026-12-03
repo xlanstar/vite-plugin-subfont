@@ -1,0 +1,278 @@
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import type { Browser, Page, Route } from 'playwright'
+
+// Chromium loads every page of the build at each breakpoint and records the text it draws, by
+// font properties, and the @font-face rules it can draw it with.
+
+/** A computed style's font properties, as a key, and the characters drawn with them. */
+export type Texts = Map<string, Set<string>>
+export type FontProps = [
+  family: string,
+  weight: string,
+  style: string,
+  size: string,
+  stretch: string,
+  opticalSizing: string,
+  variationSettings: string,
+  variant: string,
+  featureSettings: string,
+]
+export interface Face {
+  family: string
+  style: string
+  weight: string
+  unicodeRange: string
+  /** The font's URL, made relative to the build's base when it belongs to the build. */
+  url: string
+}
+
+const origin = 'http://vite-subfont.test'
+
+/**
+ * @param base The build's `base`; pages and assets are served under it.
+ * @param click Elements clicked one at a time at every width, so the text they reveal is scanned too.
+ */
+export async function scan(outDir: string, base: string, click?: string) {
+  // A relative base ('' or './') resolves against each page, so the build is served from /.
+  const baseURL = new URL(/^(\/|[a-z][a-z\d+.-]*:)/i.test(base) ? base : '/', origin)
+  const browser = await launch()
+  try {
+    // Reduced motion shows each animation's end state at once.
+    const context = await browser.newContext({ reducedMotion: 'reduce' })
+    await context.route('**/*', (route) => serve(route, outDir, baseURL))
+    await context.addInitScript(recordCanvasText)
+    const page = await context.newPage()
+
+    const faces = new Map<string, Face>()
+    const texts: Texts = new Map()
+    const collect = async () => {
+      for (const [key, chars] of await page.evaluate(collectText)) {
+        const set = texts.get(key) ?? texts.set(key, new Set()).get(key)!
+        for (const char of chars) set.add(char)
+      }
+    }
+
+    for (const pathname of await pages(outDir)) {
+      await page.goto(new URL(pathname, baseURL).href, { waitUntil: 'networkidle' })
+      for (const face of await page.evaluate(collectFaces)) {
+        if (face.url.startsWith(baseURL.href)) {
+          face.url = decodeURIComponent(face.url.slice(baseURL.href.length))
+        }
+        faces.set(JSON.stringify(face), face)
+      }
+      for (const width of await page.evaluate(breakpoints)) {
+        await page.setViewportSize({ width, height: 900 })
+        await settle(page)
+        await collect()
+        if (!click) continue
+        // One per frame: a state only some clicks reach, like a middle tab, may draw text.
+        const count = await page.locator(click).count()
+        for (let i = 0; i < count; i++) {
+          await page.evaluate(
+            ([selector, i]) => document.querySelectorAll<HTMLElement>(selector)[i]?.click(),
+            [click, i] as const,
+          )
+          await settle(page)
+          await collect()
+        }
+      }
+    }
+    return { faces: [...faces.values()], texts }
+  } finally {
+    await browser.close()
+  }
+}
+
+async function launch(): Promise<Browser> {
+  let playwright: typeof import('playwright')
+  try {
+    playwright = await import('playwright')
+  } catch (error) {
+    throw new Error(
+      'vite-subfont needs Playwright: install the `playwright` package, then run `npx playwright install chromium`.',
+      { cause: error },
+    )
+  }
+  try {
+    return await playwright.chromium.launch()
+  } catch (error) {
+    throw new Error(
+      'vite-subfont could not launch Chromium. Install it with `npx playwright install chromium` ' +
+        '(in Docker: `npx playwright install --with-deps --only-shell chromium`).\n' +
+        (error instanceof Error ? error.message : String(error)),
+      { cause: error },
+    )
+  }
+}
+
+/** Serves the build like a static file server, without opening a port. */
+async function serve(route: Route, outDir: string, baseURL: URL) {
+  const url = new URL(route.request().url())
+  if (url.origin !== baseURL.origin || !url.pathname.startsWith(baseURL.pathname)) {
+    return route.abort()
+  }
+  const pathname = decodeURIComponent(url.pathname.slice(baseURL.pathname.length))
+  for (const candidate of [pathname, path.join(pathname, 'index.html'), `${pathname}.html`]) {
+    const file = path.join(outDir, candidate)
+    if (file.startsWith(outDir + path.sep) && (await fs.stat(file).catch(() => null))?.isFile()) {
+      return route.fulfill({ path: file })
+    }
+  }
+  return route.fulfill({ status: 404 })
+}
+
+/** Every HTML file, as a URL path relative to the base: `a/index.html` → `a`, `a.html` → `a`. */
+async function pages(outDir: string) {
+  const files = await fs.readdir(outDir, { recursive: true })
+  return files
+    .map((file) => file.split(path.sep).join('/'))
+    .filter((file) => file.endsWith('.html'))
+    .map((file) => file.replace(/(^|\/)index\.html$/, '').replace(/\.html$/, ''))
+}
+
+/** Waits for layout, resize observers and the frame they schedule. */
+function settle(page: Page) {
+  return page.evaluate(
+    () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))),
+  )
+}
+
+// The functions below run in the page, so they only use what is defined inside them.
+
+function recordCanvasText() {
+  const drawn = new Set<string>()
+  Object.defineProperty(window, '__subfontCanvas', { value: drawn })
+  const proto = CanvasRenderingContext2D.prototype
+  for (const name of ['fillText', 'strokeText'] as const) {
+    const draw = proto[name]
+    proto[name] = function (this: CanvasRenderingContext2D, ...args: Parameters<typeof draw>) {
+      drawn.add(JSON.stringify([this.font, String(args[0])]))
+      return draw.apply(this, args)
+    }
+  }
+}
+
+function collectText(): [string, string][] {
+  const texts = new Map<string, Set<string>>()
+  const add = (style: CSSStyleDeclaration, text: string) => {
+    const transform = style.textTransform
+    if (transform === 'uppercase' || transform === 'capitalize') text += text.toUpperCase()
+    if (transform === 'lowercase') text += text.toLowerCase()
+    const key = JSON.stringify([
+      style.fontFamily,
+      style.fontWeight,
+      style.fontStyle,
+      style.fontSize,
+      style.fontStretch,
+      style.fontOpticalSizing,
+      style.fontVariationSettings,
+      style.fontVariant,
+      style.fontFeatureSettings,
+    ])
+    const chars = texts.get(key) ?? texts.set(key, new Set()).get(key)!
+    for (const char of text) chars.add(char)
+  }
+  // CSS `content`: its strings, with escapes, and attr() values.
+  const content = (value: string, el: Element) =>
+    [...value.matchAll(/"((?:[^"\\]|\\.)*)"|attr\(\s*([\w-]+)\s*\)/g)]
+      .map(([, string, attr]) =>
+        attr
+          ? (el.getAttribute(attr) ?? '')
+          : string
+              .replace(/\\([\da-f]{1,6})\s?/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+              .replace(/\\(.)/g, '$1'),
+      )
+      .join('')
+  // List markers without `content`: bullets, a "string", or a counter's digits or letters.
+  const bullets: Record<string, string> = {
+    disc: '•',
+    circle: '◦',
+    square: '▪',
+    'disclosure-open': '▾',
+    'disclosure-closed': '▸',
+  }
+  const marker = (type: string, el: Element) => {
+    if (type === 'none') return ''
+    if (type in bullets) return `${bullets[type]} `
+    if (type.startsWith('"')) return content(type, el)
+    if (type.includes('roman')) return 'ivxlcdmIVXLCDM. '
+    if (/alpha|latin/.test(type)) return 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ. '
+    return '0123456789. '
+  }
+
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const el = node.parentElement
+    if (el?.checkVisibility()) add(getComputedStyle(el), (node as Text).data)
+  }
+  for (const el of document.body.querySelectorAll('*')) {
+    if (!el.checkVisibility()) continue
+    for (const pseudo of ['::before', '::after']) {
+      const style = getComputedStyle(el, pseudo)
+      add(style, content(style.content, el))
+    }
+    if (getComputedStyle(el).display.includes('list-item')) {
+      const style = getComputedStyle(el, '::marker')
+      add(
+        style,
+        style.content === 'normal' ? marker(style.listStyleType, el) : content(style.content, el),
+      )
+    }
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
+      add(getComputedStyle(el), el.value)
+      add(getComputedStyle(el, '::placeholder'), el.placeholder)
+    }
+  }
+  const probe = document.body.appendChild(document.createElement('span'))
+  const canvas = (window as unknown as { __subfontCanvas: Set<string> }).__subfontCanvas
+  for (const entry of canvas) {
+    const [font, text] = JSON.parse(entry) as [string, string]
+    probe.style.font = font
+    add(getComputedStyle(probe), text)
+  }
+  probe.remove()
+  return [...texts].map(([key, chars]) => [key, [...chars].join('')])
+}
+
+function collectFaces(): Face[] {
+  const faces: Face[] = []
+  const unquote = (value: string) => value.replace(/^["']|["']$/g, '')
+  const walk = (rules: CSSRuleList, base: string) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSFontFaceRule) {
+        const get = (name: string) => rule.style.getPropertyValue(name)
+        const url = /url\(\s*["']?([^"')]+)/.exec(get('src'))?.[1]
+        if (!url) continue
+        const { origin, pathname } = new URL(url, base)
+        faces.push({
+          family: unquote(get('font-family')),
+          style: get('font-style') || 'normal',
+          weight: get('font-weight') || '400',
+          unicodeRange: get('unicode-range'),
+          url: origin + pathname,
+        })
+      } else if (rule instanceof CSSGroupingRule) walk(rule.cssRules, base)
+    }
+  }
+  for (const sheet of document.styleSheets) walk(sheet.cssRules, sheet.href ?? document.baseURI)
+  return faces
+}
+
+/** Widths on both sides of every width media query, plus a phone and a wide screen. */
+function breakpoints() {
+  const widths = new Set([320, 1920])
+  const walk = (rules: CSSRuleList) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSMediaRule && rule.conditionText.includes('width')) {
+        for (const [, n, unit] of rule.conditionText.matchAll(/([\d.]+)(px|r?em)/g)) {
+          const px = Math.ceil(Number(n) * (unit === 'px' ? 1 : 16))
+          widths.add(px - 1).add(px)
+        }
+      }
+      if (rule instanceof CSSGroupingRule) walk(rule.cssRules)
+    }
+  }
+  for (const sheet of document.styleSheets) walk(sheet.cssRules)
+  return [...widths].sort((a, b) => a - b)
+}

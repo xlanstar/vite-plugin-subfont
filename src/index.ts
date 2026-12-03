@@ -1,0 +1,148 @@
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import type { InlineConfig, Plugin, ResolvedConfig } from 'vite'
+import { scan } from './scan.js'
+import { subset } from './subset.js'
+
+// Shrinks each font Vite emits to the characters, weights and optical sizes the pages render
+// them at. After the build, Chromium loads every HTML page at each breakpoint and records the
+// text it draws, then the app builds again with the subsets in place of the originals, so Vite
+// names them by content and every reference follows.
+
+export interface SubfontOptions {
+  /**
+   * CSS selector of elements clicked one at a time at every width, so the text they reveal
+   * (tabs, menus, disclosures) is kept too. For example `'[role="tab"], [aria-expanded]'`.
+   */
+  click?: string
+}
+
+/**
+ * Set for the build with the subsets: original font path → its subset, as JSON. Not prefixed
+ * with VITE_, which Vite exposes to client code.
+ */
+const env = 'SUBFONT_SUBSETS'
+const fontRE = /\.(woff2?|ttf|otf)$/
+
+export function subfont(options: SubfontOptions = {}): Plugin {
+  const subsets = process.env[env] && (JSON.parse(process.env[env]) as Record<string, string>)
+  let config: ResolvedConfig
+  /** Emitted font (relative to the base, like `assets/…`) → source path. */
+  const sources = new Map<string, string>()
+
+  return {
+    name: 'vite-subfont',
+    apply: 'build',
+    enforce: 'post',
+    config() {
+      if (!subsets) return
+      // CSS url()s only go through aliases, not plugin resolveId hooks.
+      const alias = Object.entries(subsets).map(([source, subset]) => ({
+        find: new RegExp(`^(?:[^?]*/)?${escape(path.basename(source))}(\\?.*)?$`),
+        replacement: `${subset}$1`,
+      }))
+      return { resolve: { alias } }
+    },
+    configResolved(resolved) {
+      config = resolved
+    },
+    generateBundle(_, bundle) {
+      if (this.environment.config.consumer !== 'client') return
+      for (const file of Object.values(bundle)) {
+        if (file.type !== 'asset' || !fontRE.test(file.fileName)) continue
+        // Fonts a plugin emits without a source file can't be swapped.
+        if (!file.originalFileNames[0]) continue
+        const source = path.resolve(config.root, file.originalFileNames[0])
+        if (subsets && source in subsets) this.error(`${source} was not replaced by its subset`)
+        sources.set(file.fileName, source)
+      }
+    },
+    buildApp: {
+      order: 'post',
+      async handler(builder) {
+        if (subsets) return
+        const inlineConfig = rebuildConfig(config)
+        // Unless a framework's builder.buildApp built them, Vite builds every environment after
+        // the post hooks; build them now, the way it would.
+        const environments = Object.values(builder.environments)
+        if (environments.every((environment) => !environment.isBuilt)) {
+          for (const environment of environments) await builder.build(environment)
+        }
+        const client =
+          builder.environments.client ??
+          environments.find((environment) => environment.config.consumer === 'client')
+        if (!client) return
+        const outDir = path.resolve(config.root, client.config.build.outDir)
+        const { faces, texts } = await scan(outDir, client.config.base, options.click)
+        const dir = path.join(config.cacheDir, 'vite-subfont')
+        await fs.rm(dir, { recursive: true, force: true })
+        await fs.mkdir(dir, { recursive: true })
+        const results = await subset(faces, texts, sources, dir, (message) =>
+          config.logger.warn(message),
+        )
+        if (!results.length) return
+
+        const swaps = Object.fromEntries(results.map((r) => [r.source, r.subset]))
+        await rebuild(config.root, inlineConfig, swaps)
+        config.logger.info('vite-subfont:')
+        for (const r of results) config.logger.info(r.summary)
+      },
+    },
+  }
+}
+
+export default subfont
+
+/** The inline config of the build with the subsets: the same as this build's, from the same file. */
+function rebuildConfig(config: ResolvedConfig): InlineConfig {
+  if (!config.configFile) {
+    throw new Error(
+      'vite-subfont needs a Vite config file: it builds again in a new process, which loads the plugins from it.',
+    )
+  }
+  assertPlainData(config.inlineConfig, 'inlineConfig')
+  return {
+    ...config.inlineConfig,
+    configFile: config.configFile,
+    mode: config.mode,
+    logLevel:
+      config.logLevel === 'error' || config.logLevel === 'silent' ? config.logLevel : 'warn',
+  }
+}
+
+/**
+ * Builds again in a new process: building here again would reuse modules Node cached, like the
+ * server bundle a prerender imports. The child creates the builder the way `vite build` does,
+ * without the CLI's build lock this build holds.
+ */
+async function rebuild(root: string, inlineConfig: InlineConfig, subsets: Record<string, string>) {
+  const script = fileURLToPath(new URL('./rebuild.js', import.meta.url))
+  const child = spawn(process.execPath, [script, root, JSON.stringify(inlineConfig)], {
+    env: { ...process.env, [env]: JSON.stringify(subsets) },
+    stdio: 'inherit',
+  })
+  const [code] = await once(child, 'close')
+  if (code !== 0) throw new Error(`vite-subfont: the build with the subsets exited with ${code}`)
+}
+
+/** The inline config reaches the new process as JSON, so it can only hold plain data. */
+function assertPlainData(value: unknown, at: string) {
+  if (value === null || ['string', 'number', 'boolean', 'undefined'].includes(typeof value)) return
+  if (Array.isArray(value)) {
+    value.forEach((item, i) => assertPlainData(item, `${at}[${i}]`))
+    return
+  }
+  const proto = typeof value === 'object' && Object.getPrototypeOf(value)
+  if (proto === Object.prototype || proto === null) {
+    for (const [key, item] of Object.entries(value as object)) assertPlainData(item, `${at}.${key}`)
+    return
+  }
+  throw new Error(
+    `vite-subfont builds again in a new process, which cannot receive \`${at}\` (not plain data). Move it to the config file.`,
+  )
+}
+
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')

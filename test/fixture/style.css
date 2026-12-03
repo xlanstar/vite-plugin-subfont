@@ -1,0 +1,32 @@
+@import '@fontsource-variable/inter';
+@import '@fontsource-variable/source-serif-4/opsz.css';
+
+body {
+  font-family: 'Inter Variable', sans-serif;
+  font-size: 16px;
+}
+button {
+  font: inherit;
+}
+h1,
+h2,
+li {
+  font-family: 'Source Serif 4 Variable', serif;
+}
+h1 {
+  font-size: 48px;
+  font-weight: 600;
+}
+@media (min-width: 40rem) {
+  h1 {
+    font-size: 56px;
+  }
+}
+h2,
+li {
+  font-size: 24px;
+  font-weight: 400;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}

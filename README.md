@@ -1,0 +1,94 @@
+# vite-subfont
+
+A Vite plugin that shrinks every font your build emits to what your pages actually render: the
+characters, the weight/width/optical-size ranges and the OpenType features. It loads the built
+HTML pages in Chromium, records the text drawn with each font, subsets the fonts with HarfBuzz and
+builds again with the subsets in place of the originals.
+
+```
+vite-subfont:
+  inter-latin-wght-normal.woff2  47.1 KiB → 10.1 KiB  (64 chars, wght 400–700)
+  source-serif-4-latin-opsz-normal.woff2  119.5 KiB → 25.1 KiB  (57 chars, wght 400–500, opsz 16–60)
+  noto-sans-tc-105-wght-normal.woff2  60.9 KiB → 1.0 KiB  (0 chars)
+```
+
+It suits sites whose build writes static HTML pages to the client `outDir`: multi-page Vite apps
+and frameworks that prerender during `vite build`, such as TanStack Start.
+
+## Install
+
+```sh
+npm i -D vite-subfont playwright
+npx playwright install chromium
+```
+
+Requires Vite 7 or later (it runs in the `buildApp` plugin hook, added in Vite 7) and Node.js
+`^20.19.0 || >=22.12.0`. Bun works too.
+
+In Docker or CI, install Chromium with its system libraries; the headless shell is enough:
+
+```sh
+npx playwright install --with-deps --only-shell chromium
+```
+
+## Usage
+
+```ts
+// vite.config.ts
+import { defineConfig } from 'vite'
+import subfont from 'vite-subfont'
+
+export default defineConfig({
+  plugins: [subfont({ click: '[role="tab"], [aria-expanded]' })],
+})
+```
+
+It only runs on `vite build`, and needs a config file: the second build runs in a new process,
+which loads the plugins from it.
+
+### Options
+
+- `click?: string` — a CSS selector. At every width, the matching elements are clicked one at a
+  time and the text after each click is recorded too, so the text that tabs, menus and
+  disclosures reveal keeps its glyphs. Without it, only the text visible on load is kept.
+
+## How it works
+
+1. **Scan.** After the build, Chromium (with reduced motion) loads every `.html` file in the
+   client `outDir`, served without opening a port. Each page is measured at 320px, 1920px and on
+   both sides of every width media query in its CSS. For each visible text node it records the
+   computed font properties (family, weight, style, size, stretch, optical sizing, variation
+   settings, `font-variant`, `font-feature-settings`) and `text-transform`, plus `::before` and
+   `::after` content, list markers, input values and placeholders, and canvas
+   `fillText`/`strokeText` calls.
+2. **Attribute.** Each character is matched to the `@font-face` the browser draws it with:
+   families in order, later rules of a family first, then style, weight, `unicode-range` and the
+   font's own character map. A face whose `unicode-range` covers a character its file lacks is
+   still downloaded by browsers, so it is subset to (almost) nothing.
+3. **Subset.** Each font keeps only its characters; its `wght`, `wdth` and `opsz` axes are
+   narrowed to the values used (`opsz` follows the font size under `font-optical-sizing: auto`;
+   `font-variation-settings` wins); its OpenType features are those browsers apply by default plus
+   those the CSS turns on. Fonts that would not get smaller are left alone.
+4. **Rebuild.** The app builds again in a new process with each subset aliased in place of its
+   original, so Vite hashes the new files and every reference in HTML, CSS and JS follows. A new
+   process, because building again in the same one would reuse modules Node already cached, like
+   a prerender's server bundle. Subsets under `build.assetsInlineLimit` get inlined as data URLs.
+
+## Limitations
+
+- Only text the scan reaches is kept: what is visible on load, at the breakpoints, and after each
+  `click`. Text that appears later (fetched at runtime, typed by users, behind hovers or several
+  clicks) falls back to the next font in the `font-family` list for the missing characters.
+- Canvas text is only seen through `fillText` and `strokeText`.
+- Only fonts Vite emits from your sources are subset; fonts in `public/` or loaded from other
+  origins are left alone.
+- Pages must be in `outDir` when Vite's build finishes. Tools that write HTML after calling Vite's
+  `build()` themselves, such as vite-ssg, are not supported.
+- The second build loads the same config file with the same inline options; a programmatic build
+  that passes plugins or other non-JSON values inline is rejected.
+- Two emitted fonts with the same file name can't be told apart when swapping, so they are kept
+  whole (with a warning).
+
+## License
+
+[MIT](LICENSE)
