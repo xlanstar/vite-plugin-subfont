@@ -1,14 +1,15 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
+import { once } from 'node:events'
 import fs from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
+import { promisify, stripVTControlCharacters } from 'node:util'
 import { convert } from 'fontverter'
 import * as hb from 'harfbuzzjs'
 import { chromium } from 'playwright'
 import { createBuilder } from 'vite'
-import { beforeAll, describe, expect, test } from 'vitest'
+import { beforeAll, describe, expect, test, vi } from 'vitest'
 import subfont from '../dist/index.js'
 import { resolveFile } from '../dist/scan.js'
 
@@ -30,6 +31,7 @@ async function build(variant?: 'FIXTURE_BASELINE' | 'FIXTURE_BUILDER') {
       ...process.env,
       FIXTURE_BASELINE: '',
       FIXTURE_BUILDER: '',
+      FIXTURE_WATCH: '',
       ...(variant && { [variant]: '1' }),
     },
   })
@@ -207,6 +209,32 @@ describe('subfont', () => {
     expect(fromBuilder).toEqual(subset)
     // The server environment was built too.
     await fs.access(path.join(fixture, 'dist-builder-ssr/main.js'))
+  })
+
+  test('skips watch builds, which never finish', async () => {
+    await fs.rm(path.join(fixture, 'dist-watch'), { recursive: true, force: true })
+    const child = spawn(process.execPath, [vite, 'build', '--watch'], {
+      cwd: fixture,
+      env: { ...process.env, FIXTURE_BASELINE: '', FIXTURE_BUILDER: '', FIXTURE_WATCH: '1' },
+    })
+    let output = ''
+    child.stdout.on('data', (data) => (output += data))
+    child.stderr.on('data', (data) => (output += data))
+    const closed = once(child, 'close')
+    try {
+      // Logged when the first build is written.
+      await vi.waitFor(() => expect(output).toContain('built in'), {
+        timeout: 30_000,
+        interval: 100,
+      })
+    } finally {
+      child.kill()
+      await closed
+    }
+    output = stripVTControlCharacters(output)
+    expect(output).toContain('vite-plugin-subfont: skipped in watch mode')
+    expect(output).not.toContain('→')
+    expect(await fonts('dist-watch')).toEqual(baseline)
   })
 
   test('fails before building without a config file', async () => {

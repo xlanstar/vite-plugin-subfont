@@ -76,6 +76,7 @@ which loads the plugins from it.
 
 ## Limitations
 
+- It only runs on full builds: `vite build --watch` skips it, with a warning.
 - Only text the scan reaches is kept: what is visible on load, at the breakpoints, and after each
   `click`. Text that appears later (fetched at runtime, typed by users, behind hovers or several
   clicks) falls back to the next font in the `font-family` list for the missing characters.

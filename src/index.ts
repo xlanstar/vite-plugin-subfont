@@ -73,10 +73,19 @@ export function subfont(options: SubfontOptions = {}): Plugin {
         if (subsets) return
         // Not configResolved's: shared, the plugin gets each environment's config there.
         const { config } = builder
+        const environments = Object.values(builder.environments)
+        // A watch build returns before its first bundle and never finishes, nor would the build
+        // with the subsets.
+        if (
+          config.build.watch ||
+          environments.some((environment) => environment.config.build.watch)
+        ) {
+          config.logger.warn('vite-plugin-subfont: skipped in watch mode')
+          return
+        }
         const inlineConfig = rebuildConfig(config)
         // Unless a framework's builder.buildApp built them, Vite builds every environment after
         // the post hooks; build them now, the way it would.
-        const environments = Object.values(builder.environments)
         if (environments.every((environment) => !environment.isBuilt)) {
           for (const environment of environments) await builder.build(environment)
         }
@@ -123,6 +132,8 @@ function rebuildConfig(config: ResolvedConfig): InlineConfig {
   assertPlainData(config.inlineConfig, 'inlineConfig')
   return {
     ...config.inlineConfig,
+    // `vite build --watch` passes it there; the build with the subsets must finish.
+    build: { ...config.inlineConfig.build, watch: undefined },
     configFile: config.configFile,
     mode: config.mode,
     logLevel:
