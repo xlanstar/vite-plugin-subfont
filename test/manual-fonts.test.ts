@@ -12,8 +12,8 @@ import { beforeAll, describe, expect, test } from 'vitest'
 import { resolveFile } from '../dist/scan.js'
 
 // Builds test/fixture-manual, whose own CSS declares @font-face rules for font files in its
-// source tree, one per format the plugin subsets. The fonts are generated here from the OFL fonts
-// in devDependencies, so no font file is committed.
+// source tree: one per format the plugin subsets, then edge cases. The fonts are generated here
+// from the OFL fonts in devDependencies, so no font file is committed.
 
 const fixture = fileURLToPath(new URL('fixture-manual/', import.meta.url))
 const require = createRequire(import.meta.url)
@@ -33,6 +33,7 @@ async function instance(buffer: Buffer, axes: Record<string, number>) {
 async function generate(): Promise<Record<string, Buffer>> {
   const inter = await fontsource('inter/files/inter-latin-wght-normal')
   const serif = await fontsource('source-serif-4/files/source-serif-4-latin-opsz-normal')
+  const interOpsz = await fontsource('inter/files/inter-latin-opsz-normal')
   return {
     // Inter, wght 100–900.
     'fonts/manual.ttf': await convert(inter, 'truetype'),
@@ -42,6 +43,12 @@ async function generate(): Promise<Record<string, Buffer>> {
     'fonts/manual.otf': await convert(serif, 'truetype'),
     'fonts/manual.woff': await convert(await instance(inter, { wght: 400 }), 'woff'),
     'fonts/manual.woff2': await fontsource('source-serif-4/files/source-serif-4-latin-wght-normal'),
+    'fonts/fallback.woff2': interOpsz,
+    'fonts/fallback.ttf': await convert(interOpsz, 'truetype'),
+    'public/fonts/public.woff2': inter,
+    'fonts/a/dup.woff2': await fontsource('inter/files/inter-latin-wght-italic'),
+    'fonts/b/dup.woff2': await fontsource('source-serif-4/files/source-serif-4-latin-wght-italic'),
+    'fonts/query.woff2': await fontsource('source-serif-4/files/source-serif-4-latin-opsz-italic'),
   }
 }
 
@@ -116,9 +123,15 @@ let original: Map<string, string[]>
 let emitted: Map<string, string[]>
 
 const read = (file: string) => fs.readFile(path.join(fixture, 'dist/assets', file))
+const css = async () => {
+  const [file] = (await fs.readdir(path.join(fixture, 'dist/assets'))).filter((file) =>
+    file.endsWith('.css'),
+  )
+  return (await read(file)).toString()
+}
 
 beforeAll(async () => {
-  for (const dir of ['dist', 'fonts']) {
+  for (const dir of ['dist', 'fonts', 'public']) {
     await fs.rm(path.join(fixture, dir), { recursive: true, force: true })
   }
   sources = await generate()
@@ -167,14 +180,56 @@ describe('manually declared fonts', () => {
     },
   )
 
+  test('subsets only the first url() of a src list, and leaves the fallbacks after it', async () => {
+    const [woff2] = emitted.get('fallback.woff2')!
+    expect(woff2).not.toBe(original.get('fallback.woff2')![0])
+    expect(sorted(await sfnt(await read(woff2)))).toEqual([...new Set('Fallback')].sort())
+    // Emitted as it was: the same name and bytes.
+    expect(emitted.get('fallback.ttf')).toEqual(original.get('fallback.ttf'))
+    expect(await read(emitted.get('fallback.ttf')![0])).toEqual(sources['fonts/fallback.ttf'])
+    expect(output).not.toMatch(/fallback\.ttf .* → /)
+  })
+
+  test('leaves the fonts in public/ alone', async () => {
+    expect(await fs.readFile(path.join(fixture, 'dist/fonts/public.woff2'))).toEqual(
+      sources['public/fonts/public.woff2'],
+    )
+    expect(await css()).toContain('url(/fonts/public.woff2)')
+    expect(output).not.toContain('public.woff2')
+  })
+
+  test('keeps two fonts with the same file name whole, with a warning', async () => {
+    const files = original.get('dup.woff2')!
+    expect(files).toHaveLength(2)
+    for (const file of files) {
+      expect(output).toContain(
+        `vite-subfont: kept assets/${file} whole, as another font is also named dup.woff2`,
+      )
+    }
+    expect([...emitted.get('dup.woff2')!].sort()).toEqual([...files].sort())
+    const contents = await Promise.all(files.map(read))
+    expect(contents).toEqual(
+      expect.arrayContaining([sources['fonts/a/dup.woff2'], sources['fonts/b/dup.woff2']]),
+    )
+  })
+
+  test('subsets a font whose url has a query string, and keeps the query', async () => {
+    const [file] = emitted.get('query.woff2')!
+    expect(file).not.toBe(original.get('query.woff2')![0])
+    expect(sorted(await sfnt(await read(file)))).toEqual([...new Set('Query')].sort())
+    expect(await css()).toContain(`url(/assets/${file}?v=1)`)
+  })
+
   test('Chromium draws every text with the web fonts', async () => {
     const outDir = path.join(fixture, 'dist')
     const browser = await chromium.launch()
     try {
       const context = await browser.newContext()
       const missing: string[] = []
+      const requested: string[] = []
       await context.route('**/*', async (route) => {
         const { pathname } = new URL(route.request().url())
+        requested.push(pathname)
         const file = await resolveFile(outDir, decodeURIComponent(pathname))
         if (file) return route.fulfill({ path: file })
         missing.push(pathname)
@@ -209,7 +264,12 @@ describe('manually declared fonts', () => {
           expect(font.isCustomFont, `${text}: ${font.familyName}`).toBe(true)
         }
       }
-      expect(drawn).toEqual(expect.arrayContaining(['Truetype', 'Bold', 'Woff2 pinned']))
+      expect(drawn).toEqual(
+        expect.arrayContaining(['Truetype', 'Bold', 'Woff2 pinned', 'Public', 'Dup A', 'Query']),
+      )
+      // The first url() it supports: the woff2.
+      expect(requested).toContain(`/assets/${emitted.get('fallback.woff2')![0]}`)
+      expect(requested).not.toContain(`/assets/${emitted.get('fallback.ttf')![0]}`)
       expect(missing).toEqual([])
     } finally {
       await browser.close()

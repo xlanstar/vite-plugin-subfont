@@ -19,6 +19,31 @@
   src: url('./fonts/manual.woff2') format('woff2');
   font-weight: 100 900;
 }
+@font-face {
+  font-family: 'Fallback';
+  src:
+    local('Nonexistent Font'),
+    url('./fonts/fallback.woff2') format('woff2'),
+    url('./fonts/fallback.ttf') format('truetype');
+}
+/* public/ is copied as is. */
+@font-face {
+  font-family: 'Public';
+  src: url('/fonts/public.woff2') format('woff2');
+}
+/* Two fonts with the same file name. */
+@font-face {
+  font-family: 'Dup A';
+  src: url('./fonts/a/dup.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Dup B';
+  src: url('./fonts/b/dup.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Query';
+  src: url('./fonts/query.woff2?v=1') format('woff2');
+}
 
 .ttf {
   font-family: 'Manual TTF';
@@ -36,4 +61,19 @@ h1.otf {
 .woff2 {
   font-family: 'Manual WOFF2';
   font-weight: 500;
+}
+.fallback {
+  font-family: 'Fallback';
+}
+.public {
+  font-family: 'Public';
+}
+.dup-a {
+  font-family: 'Dup A';
+}
+.dup-b {
+  font-family: 'Dup B';
+}
+.query {
+  font-family: 'Query';
 }
