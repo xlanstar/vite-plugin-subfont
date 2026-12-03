@@ -114,22 +114,21 @@ export async function subset(
   return results.sort((a, b) => a.summary.localeCompare(b.summary))
 }
 
-/** Reads each face's font file, keyed by URL in the order the faces name them. */
+/** Reads every face's font file concurrently, keyed by URL in the order the faces name them. */
 async function loadFonts(faces: Face[], sources: Map<string, string>) {
   const { convert } = await import('fontverter')
   const hb = await import('harfbuzzjs')
-  const files = new Map<string, FontFile>()
-  for (const url of new Set(faces.map((face) => face.url))) {
-    const source = sources.get(url)
-    if (!source) continue
-    const buffer = await fs.readFile(source)
-    const face = new hb.Face(new hb.Blob(await convert(buffer, 'sfnt')))
-    files.set(url, {
-      buffer,
-      font: { unicodes: new Set(face.collectUnicodes()), axes: face.getAxisInfos() },
-    })
-  }
-  return files
+  const entries = await Promise.all(
+    [...new Set(faces.map((face) => face.url))].map(async (url) => {
+      const source = sources.get(url)
+      if (!source) return []
+      const buffer = await fs.readFile(source)
+      const face = new hb.Face(new hb.Blob(await convert(buffer, 'sfnt')))
+      const font: Font = { unicodes: new Set(face.collectUnicodes()), axes: face.getAxisInfos() }
+      return [[url, { buffer, font }] as const]
+    }),
+  )
+  return new Map<string, FontFile>(entries.flat())
 }
 
 function knownFaces(faces: Face[], files: Map<string, FontFile>): KnownFace[] {
