@@ -18,9 +18,9 @@ version and the changelog. Before 1.0:
 
 | Commit                                                   | Release               | In CHANGELOG.md |
 | -------------------------------------------------------- | --------------------- | --------------- |
-| `fix:`, `perf:`, `revert:`                               | patch (0.1.0 → 0.1.1) | yes             |
-| `feat:`                                                  | minor (0.1.0 → 0.2.0) | yes             |
-| `feat!:`, `fix!:` or a `BREAKING CHANGE:` footer         | minor (0.1.0 → 0.2.0) | yes             |
+| `fix:`, `perf:`, `revert:`                               | patch (0.1.1 → 0.1.2) | yes             |
+| `feat:`                                                  | minor (0.1.1 → 0.2.0) | yes             |
+| `feat!:`, `fix!:` or a `BREAKING CHANGE:` footer         | minor (0.1.1 → 0.2.0) | yes             |
 | `docs:`, `refactor:`, `test:`, `build:`, `ci:`, `chore:` | none                  | no              |
 
 From 1.0, breaking changes release a major version.
@@ -49,7 +49,7 @@ To force a version, add a `Release-As: X.Y.Z` footer to a commit.
    ```
 
 2. Mark it as released for release-please:
-   `gh release create v0.1.0 --target <published commit> --title v0.1.0 --notes "Initial release"`.
+   `gh release create v0.1.1 --target <published commit> --title v0.1.1 --notes "Initial release"`.
 3. On npmjs.com, under the package's Settings → Trusted Publisher, add GitHub Actions with
    repository `xLanStar/vite-plugin-subfont`, workflow `release.yml` and environment `npm`. Then set
    Publishing access to "Require two-factor authentication and disallow tokens".
