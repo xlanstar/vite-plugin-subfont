@@ -62,6 +62,31 @@
   font-family: 'Twin B';
   src: url('./fonts/b/twin.woff2') format('woff2');
 }
+/* The later rule's file lacks the Latin letters its unicode-range covers: dropped. */
+@font-face {
+  font-family: 'Empty';
+  src: url('./fonts/empty-fill.woff') format('woff');
+  font-weight: 100 900;
+}
+@font-face {
+  font-family: 'Empty';
+  src: url('./fonts/empty.woff2') format('woff2');
+  font-weight: 100 900;
+  unicode-range: U+0041-007A;
+}
+/* The same, but the later rule alone has the weight drawn: kept, as the browser would otherwise
+   draw the text with the earlier one instead of the next family. */
+@font-face {
+  font-family: 'Heavy';
+  src: url('./fonts/heavy-fill.woff') format('woff');
+  font-weight: 400;
+}
+@font-face {
+  font-family: 'Heavy';
+  src: url('./fonts/heavy.woff2') format('woff2');
+  font-weight: 700;
+  unicode-range: U+0041-007A;
+}
 
 .ttf {
   font-family: 'Manual TTF';
@@ -106,4 +131,11 @@ h1.otf {
 }
 .twin-b {
   font-family: 'Twin B';
+}
+.empty {
+  font-family: 'Empty';
+}
+.heavy {
+  font-family: 'Heavy', 'Manual WOFF';
+  font-weight: 700;
 }

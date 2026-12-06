@@ -9,7 +9,7 @@ builds again with the subsets in place of the originals.
 vite-plugin-subfont:
   inter-latin-wght-normal.woff2  47.1 KiB → 10.1 KiB  (64 chars, wght 400–700)
   source-serif-4-latin-opsz-normal.woff2  119.5 KiB → 25.1 KiB  (57 chars, wght 400–500, opsz 16–60)
-  noto-sans-tc-105-wght-normal.woff2  60.9 KiB → 1.0 KiB  (0 chars)
+  noto-sans-tc-105-wght-normal.woff2  60.9 KiB → @font-face removed  (0 chars)
 ```
 
 It suits sites whose build writes static HTML pages to the client `outDir`: multi-page Vite apps
@@ -64,7 +64,9 @@ which loads the plugins from it.
 2. **Attribute.** Each character is matched to the `@font-face` the browser draws it with:
    families in order, later rules of a family first, then style, weight, `unicode-range` and the
    font's own character map. A face whose `unicode-range` covers a character its file lacks is
-   still downloaded by browsers, so it is subset to (almost) nothing.
+   still downloaded by browsers; when its file draws no character at all, its `@font-face` rules
+   are removed, unless that would make the browser draw the text with another face of the family
+   (one of another weight or style), in which case it is subset to (almost) nothing.
 3. **Subset.** Each font keeps only its characters; its `wght`, `wdth` and `opsz` axes are
    narrowed to the values used (`opsz` follows the font size under `font-optical-sizing: auto`;
    `font-variation-settings` wins); its OpenType features are those browsers apply by default plus
@@ -73,6 +75,8 @@ which loads the plugins from it.
    original, so Vite hashes the new files and every reference in HTML, CSS and JS follows. A new
    process, because building again in the same one would reuse modules Node already cached, like
    a prerender's server bundle. Subsets under `build.assetsInlineLimit` get inlined as data URLs.
+   A font whose faces are removed is inlined too, which marks the `@font-face` rules to remove
+   once Vite has compiled the CSS, `@import`s included.
 
 ## Limitations
 

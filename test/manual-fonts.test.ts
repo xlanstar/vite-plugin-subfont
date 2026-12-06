@@ -57,6 +57,13 @@ async function generate(): Promise<Record<string, Buffer>> {
     'fonts/same-b.woff2': same,
     'fonts/a/twin.woff2': serif,
     'fonts/b/twin.woff2': serif,
+    // empty and heavy are Cyrillic only, under a unicode-range of Latin letters.
+    'fonts/empty-fill.woff': await convert(inter, 'woff'),
+    'fonts/empty.woff2': await fontsource('inter/files/inter-cyrillic-wght-normal'),
+    'fonts/heavy-fill.woff': await convert(serif, 'woff'),
+    'fonts/heavy.woff2': await fontsource(
+      'source-serif-4/files/source-serif-4-cyrillic-wght-normal',
+    ),
   }
 }
 
@@ -86,10 +93,11 @@ const formats = [
     // Static from the start.
     file: 'manual.woff',
     signature: 'wOFF',
-    texts: ['Woff static'],
+    // And 'Heavy', which falls back to it.
+    texts: ['Woff static', 'Heavy'],
     sourceAxes: {},
     axes: {},
-    summary: '9 chars',
+    summary: '13 chars',
   },
   {
     // Drawn at a single weight, so wght is pinned and the subset is static.
@@ -253,6 +261,32 @@ describe('manually declared fonts', () => {
     },
   )
 
+  test('drops a font that draws no character, with its @font-face rule', async () => {
+    expect(output).toMatch(/ empty\.woff2 .* → @font-face removed {2}\(0 chars\)/)
+    expect(original.get('empty.woff2')).toHaveLength(1)
+    expect(emitted.get('empty.woff2')).toBeUndefined()
+    const rules = (await css()).match(/@font-face\s*\{[^}]*\}/g)!
+    const empty = rules.filter((rule) => rule.includes('Empty'))
+    expect(empty).toHaveLength(1)
+    expect(empty[0]).toContain(`/assets/${emitted.get('empty-fill.woff')![0]}`)
+    expect(await css()).not.toContain('data:')
+    // The rule left draws the text.
+    const [fill] = emitted.get('empty-fill.woff')!
+    expect(fill).not.toBe(original.get('empty-fill.woff')![0])
+    expect(sorted(await sfnt(await read(fill)))).toEqual([...new Set('Empty')].sort())
+  })
+
+  test('keeps a font that draws no character when its family would draw the text without it', async () => {
+    expect(output).toMatch(/ heavy\.woff2 .* → .*\(0 chars\)/)
+    const [heavy] = emitted.get('heavy.woff2')!
+    expect(heavy).not.toBe(original.get('heavy.woff2')![0])
+    const rules = (await css()).match(/@font-face\s*\{[^}]*\}/g)!
+    expect(rules.filter((rule) => rule.includes('Heavy'))).toHaveLength(2)
+    // Never downloaded: no other weight is drawn.
+    expect(emitted.get('heavy-fill.woff')).toEqual(original.get('heavy-fill.woff'))
+    expect(output).not.toMatch(/heavy-fill\.woff .* → /)
+  })
+
   test('Chromium draws every text with its web font', async () => {
     // The family each text's font file names, so a text drawn with another's file fails.
     const families: Record<string, string> = {
@@ -271,6 +305,9 @@ describe('manually declared fonts', () => {
       'Same B': 'Inter',
       'Twin A': 'Source Serif 4',
       'Twin B': 'Source Serif 4',
+      Empty: 'Inter',
+      // Manual WOFF.
+      Heavy: 'Inter',
     }
     const outDir = path.join(fixture, 'dist')
     const browser = await chromium.launch()

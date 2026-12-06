@@ -3,7 +3,8 @@ import path from 'node:path'
 import type { Face, FontProps, Texts } from './scan.js'
 
 // Attributes each character to the font file the browser draws it with, then subsets each file
-// to its characters, the axis values it is drawn at and the features it needs.
+// to its characters, the axis values it is drawn at and the features it needs. A file that draws
+// no character is dropped, with its @font-face rules.
 
 /** OpenType features browsers apply without CSS asking (HarfBuzz's shapers, Chrome's text-spacing-trim). */
 const defaultFeatures = [
@@ -57,6 +58,11 @@ export interface Subset {
   sources: string[]
   /** The subset's path, with the first original's file name. */
   subset: string
+  /**
+   * Draws no character: the build with the subsets removes its @font-face rules, which it finds
+   * by this subset (of no characters) inlined in them.
+   */
+  drop: boolean
   summary: string
 }
 
@@ -101,15 +107,49 @@ export async function subset(
     }
   }
 
-  const files = await loadFonts(faces, sources)
-  const usage = attribute(texts, knownFaces(faces, files), files)
-
-  const results: Subset[] = []
-  for (const [url, used] of usage) {
-    const paths = sources.get(url)!
-    const shared = paths
+  const sharedName = (url: string) =>
+    sources
+      .get(url)!
       .map((source) => path.basename(source))
       .find((name) => names.get(name)!.size > 1)
+
+  const files = await loadFonts(faces, sources)
+  const known = knownFaces(faces, files)
+  const { usage: all, picks } = attribute(texts, known, files)
+  let usage = all
+  // Files only downloaded for characters they lack: without their faces, the browser falls back
+  // as before, unless they were the only faces of their style or weight covering a character,
+  // as it then turns to the family's others. Those are kept, with no characters.
+  const dropped = new Set(
+    [...all].filter(([url, used]) => !used.chars.size && !sharedName(url)).map(([url]) => url),
+  )
+  while (dropped.size) {
+    const without = attribute(
+      texts,
+      known.filter((face) => !dropped.has(face.url)),
+      files,
+    )
+    let changed = false
+    for (const [key, chars] of without.picks) {
+      const { families } = parseFontProps(key).props
+      for (const [cp, url] of chars) {
+        if (picks.get(key)!.get(cp) === url) continue
+        changed = true
+        for (const face of known) {
+          if (families.includes(face.family) && covers(face, cp)) dropped.delete(face.url)
+        }
+      }
+    }
+    if (!changed) {
+      usage = without.usage
+      break
+    }
+  }
+
+  const results: Subset[] = []
+  for (const [url, used] of [...usage, ...[...dropped].map((url) => [url, null] as const)]) {
+    const paths = sources.get(url)!
+    const shared = sharedName(url)
     if (shared) {
       warn(`vite-plugin-subfont: kept ${url} whole, as another font is also named ${shared}`)
       continue
@@ -195,16 +235,23 @@ function parseFontProps(key: string) {
   return { props, features, axisValue }
 }
 
-/** Attributes each character to the font file drawing it, with the features and axis values it is drawn with. */
-function attribute(texts: Texts, known: KnownFace[], files: Map<string, FontFile>): Usage {
+/**
+ * Attributes each character to the font file drawing it, with the features and axis values it is
+ * drawn with. `picks`: per texts key, each character's font file.
+ */
+function attribute(texts: Texts, known: KnownFace[], files: Map<string, FontFile>) {
   const usage: Usage = new Map()
+  const picks = new Map<string, Map<number, string | undefined>>()
   for (const [key, chars] of texts) {
     const { props, features, axisValue } = parseFontProps(key)
+    const picked = new Map<number, string | undefined>()
+    picks.set(key, picked)
     for (const char of chars) {
       const cp = char.codePointAt(0)!
       if (cp < 0x20) continue
       const { face, missed } = pick(known, files, props, cp)
-      // Downloaded for this character but without it: their subsets keep no characters.
+      picked.set(cp, face?.url)
+      // Downloaded for this character but without it: dropped, unless they draw another.
       for (const { url } of missed) usageOf(usage, url)
       if (!face) continue
       const { font } = files.get(face.url)!
@@ -221,7 +268,7 @@ function attribute(texts: Texts, known: KnownFace[], files: Map<string, FontFile
       }
     }
   }
-  return usage
+  return { usage, picks }
 }
 
 function usageOf(usage: Usage, url: string) {
@@ -271,32 +318,46 @@ function narrowedAxes(axes: FileUsage['axes'], font: Font) {
   return variationAxes
 }
 
-/** Writes the subset to `file`, unless it is no smaller than the original. */
+/**
+ * Writes the subset to `file`, unless it is no smaller than the original. `used` is null for a
+ * dropped file, whose subset keeps no character.
+ */
 async function writeSubset(
   { buffer, font }: FontFile,
-  used: FileUsage,
+  used: FileUsage | null,
   sources: string[],
   file: string,
 ): Promise<Subset | undefined> {
   const subsetFont = (await import('subset-font')).default
-  const variationAxes = narrowedAxes(used.axes, font)
-  // Chrome rejects a font without characters; one outside its unicode-range is never drawn.
-  const chars = used.chars.size ? used.chars : [Math.min(...font.unicodes)]
+  const variationAxes = used ? narrowedAxes(used.axes, font) : {}
+  // Chrome rejects a font without characters, should a dropped file's subset stay in a rule
+  // (one that lists it after another url()).
+  const chars = used ? used.chars : [Math.min(...font.unicodes)]
   const output = await subsetFont(buffer, String.fromCodePoint(...chars), {
     variationAxes,
-    keepFeatures: [...defaultFeatures, ...used.features],
+    keepFeatures: [...defaultFeatures, ...(used?.features ?? [])],
     // Chrome also rejects an empty glyf table, as when the characters are spaces.
     notdefOutline: true,
   })
-  if (output.length >= buffer.length) return
+  if (used && output.length >= buffer.length) return
   await fs.writeFile(file, output, { flag: 'wx' })
+  const name = path.basename(file)
+  if (!used) {
+    return {
+      sources,
+      subset: file,
+      drop: true,
+      summary: `  ${name}  ${kb(buffer.length)} → @font-face removed  (0 chars)`,
+    }
+  }
   const axes = Object.entries(variationAxes).map(([tag, v]) =>
     typeof v === 'number' ? `${tag} ${v}` : `${tag} ${v.min}–${v.max}`,
   )
   return {
     sources,
     subset: file,
-    summary: `  ${path.basename(file)}  ${kb(buffer.length)} → ${kb(output.length)}  (${[`${used.chars.size} chars`, ...axes].join(', ')})`,
+    drop: false,
+    summary: `  ${name}  ${kb(buffer.length)} → ${kb(output.length)}  (${[`${used.chars.size} chars`, ...axes].join(', ')})`,
   }
 }
 

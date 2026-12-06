@@ -21,20 +21,24 @@ export interface SubfontOptions {
 }
 
 /**
- * Set for the build with the subsets: original font path → its subset, as JSON. Not prefixed
- * with VITE_, which Vite exposes to client code.
+ * Set for the build with the subsets: original font path → its subset, and whether to drop its
+ * @font-face rules, as JSON. Not prefixed with VITE_, which Vite exposes to client code.
  */
 const env = 'SUBFONT_SUBSETS'
+type Swaps = Record<string, { subset: string; drop: boolean }>
 const fontRE = /\.(woff2?|ttf|otf)$/
+/** The modules vite:css compiles. */
+const cssRE = /\.(css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/
 
-export function subfont(options: SubfontOptions = {}): Plugin {
-  const subsets = process.env[env] && (JSON.parse(process.env[env]) as Record<string, string>)
+export function subfont(options: SubfontOptions = {}): Plugin[] {
+  const subsets = process.env[env] && (JSON.parse(process.env[env]) as Swaps)
   /** Emitted font (relative to the base, like `assets/…`) → its source paths. */
   const sources = new Map<string, string[]>()
   /** Whether generateBundle ran for a client build, which then reaches buildApp. */
   let sawClient = false
+  const dropped = Object.values(subsets || {}).flatMap(({ subset, drop }) => (drop ? [subset] : []))
 
-  return {
+  const plugin: Plugin = {
     name: 'vite-plugin-subfont',
     apply: 'build',
     enforce: 'post',
@@ -44,9 +48,10 @@ export function subfont(options: SubfontOptions = {}): Plugin {
     config() {
       if (!subsets) return
       // CSS url()s only go through aliases, not plugin resolveId hooks.
-      const alias = Object.entries(subsets).map(([source, subset]) => ({
+      const alias = Object.entries(subsets).map(([source, { subset, drop }]) => ({
         find: new RegExp(`^(?:[^?]*/)?${escapeRegExp(path.basename(source))}(\\?.*)?$`),
-        replacement: `${subset}$1`,
+        // Inlined, for dropFaces to find.
+        replacement: drop ? `${subset}?inline` : `${subset}$1`,
       }))
       return { resolve: { alias } }
     },
@@ -109,8 +114,10 @@ export function subfont(options: SubfontOptions = {}): Plugin {
         )
         if (!results.length) return
 
-        const swaps = Object.fromEntries(
-          results.flatMap((r) => r.sources.map((source) => [source, r.subset])),
+        const swaps: Swaps = Object.fromEntries(
+          results.flatMap((r) =>
+            r.sources.map((source) => [source, { subset: r.subset, drop: r.drop }]),
+          ),
         )
         await rebuild(config.root, inlineConfig, swaps)
         config.logger.info('vite-plugin-subfont:')
@@ -118,9 +125,38 @@ export function subfont(options: SubfontOptions = {}): Plugin {
       },
     },
   }
+  return dropped.length ? [plugin, dropFaces(dropped)] : [plugin]
 }
 
 export default subfont
+
+/**
+ * Removes the @font-face rules whose first url() is a dropped font, which the alias inlines as
+ * its subset. Not enforced 'post' like the main plugin: it must see the CSS after vite:css has
+ * inlined its @imports and resolved its url()s, and before vite:css-post takes it.
+ */
+function dropFaces(subsets: string[]): Plugin {
+  /** The subsets in base64, as their data URLs end. */
+  let markers: string[] = []
+  return {
+    name: 'vite-plugin-subfont:drop-faces',
+    apply: 'build',
+    async buildStart() {
+      markers = await Promise.all(
+        subsets.map(async (file) => (await fs.readFile(file)).toString('base64')),
+      )
+    },
+    transform(code, id) {
+      if (!cssRE.test(id) || !markers.some((marker) => code.includes(marker))) return
+      const css = code.replace(/@font-face\s*\{[^{}]*\}/g, (rule) => {
+        const url = /url\(\s*["']?([^"')]+)/.exec(rule)?.[1] ?? ''
+        return markers.some((marker) => url.endsWith(marker)) ? '' : rule
+      })
+      // vite:css-post drops the CSS's map in builds.
+      return { code: css, map: { mappings: '' } }
+    },
+  }
+}
 
 /** The inline config of the build with the subsets: the same as this build's, from the same file. */
 function rebuildConfig(config: ResolvedConfig): InlineConfig {
@@ -144,7 +180,7 @@ function rebuildConfig(config: ResolvedConfig): InlineConfig {
  * server bundle a prerender imports. The child creates the builder the way `vite build` does,
  * without the CLI's build lock this build holds.
  */
-async function rebuild(root: string, inlineConfig: InlineConfig, subsets: Record<string, string>) {
+async function rebuild(root: string, inlineConfig: InlineConfig, subsets: Swaps) {
   const script = fileURLToPath(new URL('./rebuild.js', import.meta.url))
   const child = spawn(process.execPath, [script, root, JSON.stringify(inlineConfig)], {
     env: { ...process.env, [env]: JSON.stringify(subsets) },
