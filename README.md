@@ -13,7 +13,9 @@ vite-plugin-subfont:
 ```
 
 It suits sites whose build writes static HTML pages to the client `outDir`: multi-page Vite apps
-and frameworks that prerender during `vite build`, such as TanStack Start.
+and frameworks that prerender during `vite build`, such as TanStack Start. For text that only
+appears at runtime, as in single-page apps, list the files it comes from with
+[`include`](#text-shown-at-runtime).
 
 ## Install
 
@@ -51,6 +53,44 @@ which loads the plugins from it.
 - `click?: string` — a CSS selector. At every width, the matching elements are clicked one at a
   time and the text after each click is recorded too, so the text that tabs, menus and
   disclosures reveal keeps its glyphs. Without it, only the text visible on load is kept.
+- `include?: string | string[]` — globs, relative to Vite's `root`, of files whose characters
+  every font keeps (those it has, within its `unicode-range`), at every weight and axis value. See
+  [Text shown at runtime](#text-shown-at-runtime).
+- `text?: string` — characters kept like those of `include`.
+
+### Text shown at runtime
+
+The scan only sees the text the pages draw in Chromium. Text that a single-page app renders after
+fetching data, translations, or the locales of a date library are only in your sources and
+dependencies: `include` keeps their characters.
+
+```ts
+subfont({
+  include: [
+    'src/**/*.{ts,tsx}',
+    'node_modules/date-fns/locale/zh-TW/**',
+    'node_modules/cronstrue/locales/zh_TW.js',
+  ],
+  // Characters no file has, such as those Intl formatting outputs.
+  text: '週',
+})
+```
+
+- Each file is read as UTF-8 text; files that aren't are skipped with a warning. Characters
+  written as `\uXXXX` or `\u{…}` escapes, as in minified JavaScript, count too.
+- Every `@font-face` rule keeps the characters its file has within its `unicode-range`, so a
+  Latin font doesn't take Chinese characters. A rule whose file has none of them is left alone,
+  unless the scan finds text drawn with it.
+- The characters carry no weight, style or size, so variable fonts keep every axis whole, and the
+  fonts keep the OpenType features any `font-variant*` or `font-feature-settings` in the built CSS
+  turns on. A font only downloaded for characters it lacks isn't removed when it has some of
+  these.
+- Each glob (except `!` negations) must match at least one file, or the build fails: a package
+  that moved its files would otherwise shrink the subsets silently.
+
+The plugin finds the `@font-face` rules in every `.css` file in the client `outDir`, with
+Lightning CSS (a dependency of Vite 8; with Vite 7, install `lightningcss`), and adds the
+characters of `include` and `text` to those the pages draw.
 
 ## How it works
 
@@ -66,7 +106,8 @@ which loads the plugins from it.
    font's own character map. A face whose `unicode-range` covers a character its file lacks is
    still downloaded by browsers; when its file draws no character at all, its `@font-face` rules
    are removed, unless that would make the browser draw the text with another face of the family
-   (one of another weight or style), in which case it is subset to (almost) nothing.
+   (one of another weight or style), in which case it is subset to (almost) nothing. The
+   characters of `include` and `text` are then added to every face whose file has them.
 3. **Subset.** Each font keeps only its characters; its `wght`, `wdth` and `opsz` axes are
    narrowed to the values used (`opsz` follows the font size under `font-optical-sizing: auto`;
    `font-variation-settings` wins); its OpenType features are those browsers apply by default plus
@@ -82,8 +123,9 @@ which loads the plugins from it.
 
 - It only runs on full builds: watch builds (`--watch` or `build.watch`) skip it, with a warning.
 - Only text the scan reaches is kept: what is visible on load, at the breakpoints, and after each
-  `click`. Text that appears later (fetched at runtime, typed by users, behind hovers or several
-  clicks) falls back to the next font in the `font-family` list for the missing characters.
+  `click`, plus the characters of `include` and `text`. Other text (fetched at runtime, typed by
+  users, behind hovers or several clicks) falls back to the next font in the `font-family` list
+  for the missing characters.
 - Canvas text is only seen through `fillText` and `strokeText`.
 - Only fonts Vite emits from your sources are subset; fonts in `public/` or loaded from other
   origins are left alone.

@@ -4,7 +4,8 @@ import type { Face, FontProps, Texts } from './scan.js'
 
 // Attributes each character to the font file the browser draws it with, then subsets each file
 // to its characters, the axis values it is drawn at and the features it needs. A file that draws
-// no character is dropped, with its @font-face rules.
+// no character is dropped, with its @font-face rules. The characters of `include` and `text` are
+// kept in every file that has them, at every axis value.
 
 /** OpenType features browsers apply without CSS asking (HarfBuzz's shapers, Chrome's text-spacing-trim). */
 const defaultFeatures = [
@@ -66,13 +67,33 @@ export interface Subset {
   summary: string
 }
 
+/** Characters to keep in every face that can draw them, not knowing their font properties. */
+export interface Extra {
+  chars: Set<number>
+  /** The faces to keep them in, beside the scanned ones. */
+  faces: Face[]
+  /** The features the CSS turns on anywhere. */
+  features: string[]
+}
+
+export interface SubsetOptions {
+  faces: Face[]
+  texts: Texts
+  extra: Extra
+  /** Emitted font (relative to the base, like `assets/…`) → its source paths. */
+  sources: Map<string, string[]>
+  /** Where the subsets are written. */
+  dir: string
+  warn: (message: string) => void
+}
+
 /** A font file and what it covers. */
 interface FontFile {
   buffer: Buffer
   font: Font
 }
 
-/** A face whose font file was loaded, with its unicode-range and weight range parsed. */
+/** A face with its unicode-range and weight range parsed. */
 interface KnownFace extends Omit<Face, 'weight'> {
   ranges: number[][]
   weight: readonly [number, number]
@@ -86,17 +107,14 @@ interface FileUsage {
 }
 type Usage = Map<string, FileUsage>
 
-/**
- * @param sources Emitted font (relative to the base, like `assets/…`) → its source paths.
- * @param dir Where the subsets are written.
- */
-export async function subset(
-  faces: Face[],
-  texts: Texts,
-  sources: Map<string, string[]>,
-  dir: string,
-  warn: (message: string) => void,
-): Promise<Subset[]> {
+export async function subset({
+  faces,
+  texts,
+  extra,
+  sources,
+  dir,
+  warn,
+}: SubsetOptions): Promise<Subset[]> {
   // The build with the subsets swaps fonts by file name, which must then name a single emitted
   // font: identical files under one name are fine, as they are emitted once.
   const names = new Map<string, Set<string>>()
@@ -113,15 +131,22 @@ export async function subset(
       .map((source) => path.basename(source))
       .find((name) => names.get(name)!.size > 1)
 
-  const files = await loadFonts(faces, sources)
-  const known = knownFaces(faces, files)
+  const files = await loadFonts([...faces, ...extra.faces], sources)
+  const known = parseFaces(faces).filter((face) => files.has(face.url))
   const { usage: all, picks } = attribute(texts, known, files)
+  const included = include(
+    extra,
+    parseFaces(extra.faces).filter((face) => files.has(face.url)),
+    files,
+  )
   let usage = all
   // Files only downloaded for characters they lack: without their faces, the browser falls back
   // as before, unless they were the only faces of their style or weight covering a character,
   // as it then turns to the family's others. Those are kept, with no characters.
   const dropped = new Set(
-    [...all].filter(([url, used]) => !used.chars.size && !sharedName(url)).map(([url]) => url),
+    [...all]
+      .filter(([url, used]) => !used.chars.size && !sharedName(url) && !included.has(url))
+      .map(([url]) => url),
   )
   while (dropped.size) {
     const without = attribute(
@@ -144,6 +169,12 @@ export async function subset(
       usage = without.usage
       break
     }
+  }
+  for (const [url, extraUsed] of included) {
+    const used = usageOf(usage, url)
+    for (const cp of extraUsed.chars) used.chars.add(cp)
+    for (const feature of extraUsed.features) used.features.add(feature)
+    for (const [tag, values] of extraUsed.axes) used.axes.set(tag, values)
   }
 
   const results: Subset[] = []
@@ -178,7 +209,7 @@ async function loadFonts(faces: Face[], sources: Map<string, string[]>) {
   return new Map<string, FontFile>(entries.flat())
 }
 
-function knownFaces(faces: Face[], files: Map<string, FontFile>): KnownFace[] {
+function parseFaces(faces: Face[]): KnownFace[] {
   const ranges = (face: Face) =>
     face.unicodeRange
       ? [...face.unicodeRange.matchAll(/U\+([\da-f?]+)(?:-([\da-f]+))?/gi)].map(([, from, to]) => [
@@ -186,12 +217,20 @@ function knownFaces(faces: Face[], files: Map<string, FontFile>): KnownFace[] {
           parseInt((to ?? from).replaceAll('?', 'f'), 16),
         ])
       : [[0, 0x10ffff]]
-  return faces
-    .filter((face) => files.has(face.url))
-    .map((face) => {
-      const [min, max = min] = face.weight.split(' ').map(Number)
-      return { ...face, ranges: ranges(face), weight: [min, max] as const }
-    })
+  return faces.map((face) => {
+    const [min, max = min] = face.weight.split(' ').map(Number)
+    return { ...face, ranges: ranges(face), weight: [min, max] as const }
+  })
+}
+
+/** The features `font-variant` values and `font-feature-settings` turn on. */
+export function featureTags(variant: string, featureSettings: string) {
+  return [
+    ...variant.split(/\s+/).flatMap((value) => variantFeatures[value] ?? []),
+    ...[...featureSettings.matchAll(/["'](\w{4})["'](?:\s+(\w+))?/g)]
+      .filter(([, , value]) => value !== '0' && value !== 'off')
+      .map(([, tag]) => tag),
+  ]
 }
 
 /** A texts key's font properties, the features they turn on and the axis values they set. */
@@ -218,12 +257,7 @@ function parseFontProps(key: string) {
       Number(value),
     ]),
   )
-  const features = [
-    ...variant.split(' ').flatMap((value) => variantFeatures[value] ?? []),
-    ...[...featureSettings.matchAll(/"(\w{4})"(?:\s+(\w+))?/g)]
-      .filter(([, , value]) => value !== '0' && value !== 'off')
-      .map(([, tag]) => tag),
-  ]
+  const features = featureTags(variant, featureSettings)
   /** The value the browser sets an axis to, or null for ital, slnt and custom axes. */
   const axisValue = (tag: string, face: KnownFace, axisDefault: number) => {
     if (tag in settings) return settings[tag]
@@ -269,6 +303,25 @@ function attribute(texts: Texts, known: KnownFace[], files: Map<string, FontFile
     }
   }
   return { usage, picks }
+}
+
+/**
+ * The usage of `include` and `text`: each face keeps the characters its unicode-range covers and
+ * its file has, with the features the CSS turns on, and every axis whole.
+ */
+function include({ chars, features }: Extra, faces: KnownFace[], files: Map<string, FontFile>) {
+  const usage: Usage = new Map()
+  for (const face of faces) {
+    const { font } = files.get(face.url)!
+    const kept = [...chars].filter((cp) => cp >= 0x20 && covers(face, cp) && font.unicodes.has(cp))
+    if (!kept.length) continue
+    const used = usageOf(usage, face.url)
+    for (const cp of kept) used.chars.add(cp)
+    for (const feature of features) used.features.add(feature)
+    if (used.chars.has(0x2044)) for (const feature of fractionFeatures) used.features.add(feature)
+    for (const tag of Object.keys(font.axes)) used.axes.set(tag, null)
+  }
+  return usage
 }
 
 function usageOf(usage: Usage, url: string) {

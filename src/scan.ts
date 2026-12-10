@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { Browser, Page, Route } from 'playwright'
+import { baseURL as toBaseURL, relativeURL } from './css.js'
 
 // Chromium loads every page of the build at each breakpoint and records the text it draws, by
 // font properties, and the @font-face rules it can draw it with.
@@ -27,15 +28,12 @@ export interface Face {
   url: string
 }
 
-const origin = 'http://vite-plugin-subfont.test'
-
 /**
  * @param base The build's `base`; pages and assets are served under it.
  * @param click Elements clicked one at a time at every width, so the text they reveal is scanned too.
  */
 export async function scan(outDir: string, base: string, click?: string) {
-  // A relative base ('' or './') resolves against each page, so the build is served from /.
-  const baseURL = new URL(/^(\/|[a-z][a-z\d+.-]*:)/i.test(base) ? base : '/', origin)
+  const baseURL = toBaseURL(base)
   const browser = await launch()
   try {
     // Reduced motion shows each animation's end state at once.
@@ -56,9 +54,7 @@ export async function scan(outDir: string, base: string, click?: string) {
     for (const pathname of await pages(outDir)) {
       await page.goto(new URL(pathname, baseURL).href, { waitUntil: 'networkidle' })
       for (const face of await page.evaluate(collectFaces)) {
-        if (face.url.startsWith(baseURL.href)) {
-          face.url = decodeURIComponent(face.url.slice(baseURL.href.length))
-        }
+        if (face.url.startsWith(baseURL.href)) face.url = relativeURL(new URL(face.url), baseURL)
         faces.set(JSON.stringify(face), face)
       }
       for (const width of await page.evaluate(breakpoints)) {

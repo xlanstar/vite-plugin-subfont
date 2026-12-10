@@ -4,6 +4,8 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { InlineConfig, Plugin, ResolvedConfig } from 'vite'
+import { parseCSS } from './css.js'
+import { readIncludes } from './include.js'
 import { scan } from './scan.js'
 import { subset } from './subset.js'
 
@@ -18,6 +20,14 @@ export interface SubfontOptions {
    * (tabs, menus, disclosures) is kept too. For example `'[role="tab"], [aria-expanded]'`.
    */
   click?: string
+  /**
+   * Globs, relative to Vite's `root`, of files whose characters are kept in every font that has
+   * them, at every weight and axis value: text the pages only show at runtime, like translations
+   * or a date library's locale. Each glob (but `!` ones) must match a file.
+   */
+  include?: string | string[]
+  /** Characters kept like those of `include`'s files, such as what `Intl` formatting outputs. */
+  text?: string
 }
 
 /**
@@ -32,6 +42,8 @@ const cssRE = /\.(css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/
 
 export function subfont(options: SubfontOptions = {}): Plugin[] {
   const subsets = process.env[env] && (JSON.parse(process.env[env]) as Swaps)
+  const include = [options.include ?? []].flat()
+  const text = options.text ?? ''
   /** Emitted font (relative to the base, like `assets/…`) → its source paths. */
   const sources = new Map<string, string[]>()
   /** Whether generateBundle ran for a client build, which then reaches buildApp. */
@@ -89,6 +101,12 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
           return
         }
         const inlineConfig = rebuildConfig(config)
+        const warn = (message: string) => config.logger.warn(message)
+        const info = (message: string) => config.logger.info(message)
+        const extra =
+          include.length || text
+            ? await readIncludes(config.root, include, text, warn)
+            : { chars: new Set<number>(), files: 0 }
         // Unless a framework's builder.buildApp built them, Vite builds every environment after
         // the post hooks; build them now, the way it would.
         if (environments.every((environment) => !environment.isBuilt)) {
@@ -105,13 +123,23 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
           return
         }
         const outDir = path.resolve(config.root, client.config.build.outDir)
-        const { faces, texts } = await scan(outDir, client.config.base, options.click)
+        const { base } = client.config
+        const { faces, texts } = await scan(outDir, base, options.click)
+        // Without characters to keep in every face, the build's CSS needn't be read.
+        const css = extra.chars.size
+          ? await parseCSS(config.root, outDir, base)
+          : { faces: [], features: [] }
         const dir = path.join(config.cacheDir, 'vite-plugin-subfont')
         await fs.rm(dir, { recursive: true, force: true })
         await fs.mkdir(dir, { recursive: true })
-        const results = await subset(faces, texts, sources, dir, (message) =>
-          config.logger.warn(message),
-        )
+        const results = await subset({
+          faces,
+          texts,
+          extra: { chars: extra.chars, faces: [...faces, ...css.faces], features: css.features },
+          sources,
+          dir,
+          warn,
+        })
         if (!results.length) return
 
         const swaps: Swaps = Object.fromEntries(
@@ -120,8 +148,11 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
           ),
         )
         await rebuild(config.root, inlineConfig, swaps)
-        config.logger.info('vite-plugin-subfont:')
-        for (const r of results) config.logger.info(r.summary)
+        info('vite-plugin-subfont:')
+        if (extra.chars.size) {
+          info(`  include and text: ${extra.files} files, ${extra.chars.size} distinct characters`)
+        }
+        for (const r of results) info(r.summary)
       },
     },
   }

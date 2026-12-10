@@ -1,0 +1,129 @@
+import fs from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+import type { Face } from './scan.js'
+import { featureTags } from './subset.js'
+
+// Reads the @font-face rules of every stylesheet in the build, in Node: the faces `include` and
+// `text` keep characters in, without Chromium. Parsed with Lightning CSS, which Vite depends on.
+
+type LightningCSS = typeof import('lightningcss')
+type FontFaceProperty = import('lightningcss').FontFaceProperty
+
+const origin = 'http://vite-plugin-subfont.test'
+
+/** The URL the build is served from: a relative base ('' or './') resolves against each page, so /. */
+export const baseURL = (base: string) =>
+  new URL(/^(\/|[a-z][a-z\d+.-]*:)/i.test(base) ? base : '/', origin)
+
+/** A font URL made relative to the base when it belongs to the build, like the scan's. */
+export function relativeURL(url: URL, base: URL) {
+  const href = url.origin + url.pathname
+  return href.startsWith(base.href) ? decodeURIComponent(href.slice(base.href.length)) : href
+}
+
+/**
+ * The @font-face rules of every .css file in outDir, and the OpenType features its rules turn on
+ * (through `font-variant*` and `font-feature-settings`), for the text no scan attributes.
+ */
+export async function parseCSS(root: string, outDir: string, base: string) {
+  const { transform } = loadLightningCSS(root)
+  const baseUrl = baseURL(base)
+  const files = (await fs.readdir(outDir, { recursive: true }))
+    .map((file) => file.split(path.sep).join('/'))
+    .filter((file) => file.endsWith('.css'))
+    .sort()
+  const faces = new Map<string, Face>()
+  const features = new Set<string>()
+  for (const file of files) {
+    const code = await fs.readFile(path.join(outDir, file))
+    const sheet = new URL(file, baseUrl)
+    transform({
+      filename: file,
+      code,
+      errorRecovery: true,
+      visitor: {
+        Rule: {
+          'font-face'(rule) {
+            const face = toFace(rule.value.properties, sheet, baseUrl)
+            if (face) faces.set(JSON.stringify(face), face)
+          },
+        },
+      },
+    })
+    for (const feature of cssFeatures(code.toString())) features.add(feature)
+  }
+  return { faces: [...faces.values()], features: [...features] }
+}
+
+/** Lightning CSS from this package's Vite, else the project's. */
+function loadLightningCSS(root: string): LightningCSS {
+  const errors: unknown[] = []
+  for (const from of [import.meta.url, path.join(root, 'package.json')]) {
+    try {
+      const require = createRequire(from)
+      return createRequire(require.resolve('vite'))('lightningcss') as LightningCSS
+    } catch (error) {
+      errors.push(error)
+    }
+  }
+  throw new Error(
+    'vite-plugin-subfont reads the built CSS with Lightning CSS, which Vite 8 depends on: with Vite 7, install the `lightningcss` package.',
+    { cause: errors[0] },
+  )
+}
+
+function toFace(properties: FontFaceProperty[], sheet: URL, base: URL): Face | undefined {
+  const face: Face = { family: '', style: 'normal', weight: '400', unicodeRange: '', url: '' }
+  // The last declaration of a descriptor wins.
+  for (const property of properties) {
+    switch (property.type) {
+      case 'font-family':
+        if (typeof property.value === 'string') face.family = property.value
+        break
+      case 'font-style':
+        face.style = property.value.type
+        break
+      case 'font-weight': {
+        const [min, max] = property.value.map((weight) =>
+          weight.type !== 'absolute'
+            ? 400
+            : weight.value.type === 'weight'
+              ? weight.value.value
+              : weight.value.type === 'bold'
+                ? 700
+                : 400,
+        )
+        face.weight = min === max ? `${min}` : `${min} ${max}`
+        break
+      }
+      case 'unicode-range':
+        face.unicodeRange = property.value
+          .map(({ start, end }) => `U+${hex(start)}${start === end ? '' : `-${hex(end)}`}`)
+          .join(', ')
+        break
+      case 'source': {
+        const source = property.value.find((source) => source.type === 'url')
+        face.url = source ? source.value.url.url : ''
+        break
+      }
+    }
+  }
+  if (!face.family || !face.url || /^data:/i.test(face.url)) return
+  face.url = relativeURL(new URL(face.url, sheet), base)
+  return face
+}
+
+const hex = (n: number) => n.toString(16).toUpperCase()
+
+/** The features a stylesheet's `font-variant*`, `font-feature-settings` and `font` values turn on. */
+function cssFeatures(css: string) {
+  const values = (property: string) =>
+    [...css.matchAll(new RegExp(`(?:^|[{;\\s])${property}\\s*:\\s*([^;{}]+)`, 'g'))].map(
+      ([, value]) => value,
+    )
+  return featureTags(
+    [...values('font-variant(?:-[a-z]+)?'), ...values('font')].join(' '),
+    values('font-feature-settings').join(', '),
+  )
+}
