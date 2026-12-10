@@ -111,6 +111,30 @@ own. So browsers download the original only for a character the subset lacks and
 has; characters the original lacks too, like emoji, don't trigger it. A font whose rules would be
 removed (see [How it works](#how-it-works)) keeps only the original's rule.
 
+### Fonts in `public/`
+
+Fonts in `public/` are copied as they are, so the plugin can't subset them, and a rule without a
+`unicode-range` makes browsers download the whole file for any character the fonts before it lack.
+To have Vite build them, refer to them with relative `url()`s in a stylesheet and `@import` it
+from your sources:
+
+```css
+/* public/fonts/fonts.css */
+@font-face {
+  font-family: 'Noto Sans TC';
+  src: url('./noto-sans-tc.woff2') format('woff2');
+}
+```
+
+```css
+/* src/style.css */
+@import '../public/fonts/fonts.css';
+```
+
+Vite then emits the font with a hashed name and the plugin subsets it, while
+`/fonts/fonts.css` still works for anything that loads it from `public/`, as its relative
+`url()`s resolve next to it.
+
 ## How it works
 
 1. **Scan.** After the build (unless `scan: false`), Chromium (with reduced motion) loads every `.html` file in the
@@ -147,8 +171,8 @@ removed (see [How it works](#how-it-works)) keeps only the original's rule.
   users, behind hovers or several clicks) falls back to the next font in the `font-family` list
   for the missing characters, or to the original with `fallback`.
 - Canvas text is only seen through `fillText` and `strokeText`.
-- Only fonts Vite emits from your sources are subset; fonts in `public/` or loaded from other
-  origins are left alone.
+- Only fonts Vite emits from your sources are subset; fonts in `public/` (see
+  [Fonts in `public/`](#fonts-in-public)) or loaded from other origins are left alone.
 - With `scan: false`, only the `@font-face` rules of `.css` files in the client `outDir` are
   read, not those in `<style>` elements or CSS inlined into JavaScript.
 - With `fallback`, a subset font referenced from JavaScript (not CSS) is inlined as a data URL,
