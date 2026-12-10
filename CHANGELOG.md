@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.3.1](https://github.com/xlanstar/vite-plugin-subfont/compare/v0.3.0...v0.3.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* spell the repository URL as GitHub does, for npm provenance ([61c0223](https://github.com/xlanstar/vite-plugin-subfont/commit/61c0223fe94d89a36cb783e4794f0710bead747d))
+
 ## [0.3.0](https://github.com/xlanstar/vite-plugin-subfont/compare/v0.2.0...v0.3.0) (2026-12-10)
 
 
