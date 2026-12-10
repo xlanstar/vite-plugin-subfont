@@ -145,8 +145,8 @@ Vite then emits the font with a hashed name and the plugin subsets it, while
 
 ## How it works
 
-1. **Scan.** After the build (unless `scan: false`), Chromium (with reduced motion) loads every `.html` file in the
-   client `outDir`, served without opening a port. Each page is measured at 320px, 1920px and on
+1. **Scan.** After the build (unless `scan: false`), Chromium (with reduced motion) loads every
+   `.html` file in the client `outDir`, served without opening a port. Each page is measured at 320px, 1920px and on
    both sides of every width media query in its CSS. For each visible text node it records the
    computed font properties (family, weight, style, size, stretch, optical sizing, variation
    settings, `font-variant`, `font-feature-settings`) and `text-transform`, plus `::before` and
