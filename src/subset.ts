@@ -1,11 +1,12 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import type { IncludedText } from './include.js'
 import type { Face, FontProps, Texts } from './scan.js'
 
 // Attributes each character to the font file the browser draws it with, then subsets each file
 // to its characters, the axis values it is drawn at and the features it needs. A file that draws
 // no character is dropped, with its @font-face rules. The characters of `include` and `text` are
-// kept in every file that has them, at every axis value.
+// kept in every file of their families that has them, at every axis value.
 
 /** OpenType features browsers apply without CSS asking (HarfBuzz's shapers, Chrome's text-spacing-trim). */
 const defaultFeatures = [
@@ -69,9 +70,9 @@ export interface Subset {
   summary: string
 }
 
-/** Characters to keep in every face that can draw them, not knowing their font properties. */
+/** Characters to keep in the faces that can draw them, not knowing all their font properties. */
 export interface Extra {
-  chars: Set<number>
+  texts: IncludedText[]
   /** The faces to keep them in, beside the scanned ones. */
   faces: Face[]
   /** The features the CSS turns on anywhere. */
@@ -334,22 +335,33 @@ function attribute(texts: Texts, known: KnownFace[], files: Map<string, FontFile
 }
 
 /**
- * The usage of `include` and `text`: each face keeps the characters its unicode-range covers and
- * its file has, with the features the CSS turns on, and every axis whole.
+ * The usage of `include` and `text`: each face of an entry's families keeps the characters its
+ * unicode-range covers and its file has, with the features the CSS turns on, and every axis whole.
  */
-function include({ chars, features }: Extra, faces: KnownFace[], files: Map<string, FontFile>) {
+function include({ texts, features }: Extra, faces: KnownFace[], files: Map<string, FontFile>) {
   const usage: Usage = new Map()
-  for (const face of faces) {
-    const { font } = files.get(face.url)!
-    const kept = [...chars].filter((cp) => cp >= 0x20 && covers(face, cp) && font.unicodes.has(cp))
-    if (!kept.length) continue
-    const used = usageOf(usage, face.url)
-    for (const cp of kept) used.chars.add(cp)
-    for (const feature of features) used.features.add(feature)
-    if (used.chars.has(0x2044)) for (const feature of fractionFeatures) used.features.add(feature)
-    for (const tag of Object.keys(font.axes)) used.axes.set(tag, null)
+  for (const { chars, families } of texts) {
+    for (const face of entryFaces(faces, families)) {
+      const { font } = files.get(face.url)!
+      const kept = [...chars].filter(
+        (cp) => cp >= 0x20 && covers(face, cp) && font.unicodes.has(cp),
+      )
+      if (!kept.length) continue
+      const used = usageOf(usage, face.url)
+      for (const cp of kept) used.chars.add(cp)
+      for (const feature of features) used.features.add(feature)
+      if (used.chars.has(0x2044)) for (const feature of fractionFeatures) used.features.add(feature)
+      for (const tag of Object.keys(font.axes)) used.axes.set(tag, null)
+    }
   }
   return usage
+}
+
+/** The faces of an entry's families, all of them by default. */
+function entryFaces(faces: KnownFace[], families: string[] | undefined) {
+  // Family names match case-insensitively.
+  const names = families?.map((family) => family.toLowerCase())
+  return names ? faces.filter((face) => names.includes(face.family.toLowerCase())) : faces
 }
 
 /** Browsers substitute spaces and skip default ignorables, so the fonts needn't have them. */
@@ -382,7 +394,12 @@ function reportUndrawn(
       byFamily.set(family, (byFamily.get(family) ?? new Set()).add(cp))
     }
   }
-  const extraMissing = [...extra.chars].filter((cp) => !drawn(cp, faces))
+  const extraMissing = new Set(
+    extra.texts.flatMap(({ chars, families }) => {
+      const candidates = entryFaces(faces, families)
+      return [...chars].filter((cp) => !drawn(cp, candidates))
+    }),
+  )
   const list = (cps: Iterable<number>) => {
     const sorted = [...cps].sort((a, b) => a - b)
     const shown = sorted.slice(0, 100).map((cp) => {
@@ -399,7 +416,7 @@ function reportUndrawn(
       'vite-plugin-subfont: no web font has these characters, so browsers draw them with a system font:\n' +
         [...byFamily].map(([family, cps]) => `  ${family}: ${list(cps)}`).join('\n'),
     included:
-      extraMissing.length &&
+      extraMissing.size &&
       faces.length &&
       `vite-plugin-subfont: no web font has these characters of \`include\` and \`text\`: ${list(extraMissing)}`,
   }

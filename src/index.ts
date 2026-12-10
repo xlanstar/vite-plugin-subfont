@@ -5,7 +5,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { InlineConfig, Plugin, ResolvedConfig } from 'vite'
 import { parseCSS } from './css.js'
-import { readIncludes } from './include.js'
+import { type IncludedText, type IncludeEntry, includeEntries, readIncludes } from './include.js'
 import { type Face, scan } from './scan.js'
 import { subset } from './subset.js'
 
@@ -23,9 +23,10 @@ export interface SubfontOptions {
   /**
    * Globs, relative to Vite's `root`, of files whose characters are kept in every font that has
    * them, at every weight and axis value: text the pages only show at runtime, like translations
-   * or a date library's locale. Each glob (but `!` ones) must match a file.
+   * or a date library's locale. Each glob (but `!` ones) must match a file. An entry can name the
+   * families its files and text are drawn in instead.
    */
-  include?: string | string[]
+  include?: string | IncludeEntry | (string | IncludeEntry)[]
   /** Characters kept like those of `include`'s files, such as what `Intl` formatting outputs. */
   text?: string
   /**
@@ -60,10 +61,9 @@ const cssRE = /\.(css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/
 
 export function subfont(options: SubfontOptions = {}): Plugin[] {
   const subsets = process.env[env] && (JSON.parse(process.env[env]) as Swaps)
-  const include = [options.include ?? []].flat()
-  const text = options.text ?? ''
+  const include = includeEntries(options.include, options.text)
   const scanPages = options.scan ?? true
-  if (!scanPages && !include.length && !text) {
+  if (!scanPages && !include.length) {
     throw new Error(
       'vite-plugin-subfont: with `scan: false`, the fonts keep the characters of `include` and `text` only: set either.',
     )
@@ -130,10 +130,7 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
         const inlineConfig = rebuildConfig(config)
         const warn = (message: string) => config.logger.warn(message)
         const info = (message: string) => config.logger.info(message)
-        const extra =
-          include.length || text
-            ? await readIncludes(config.root, include, text, warn)
-            : { chars: new Set<number>(), files: 0 }
+        const extra = await readIncludes(config.root, include, warn)
         // Unless a framework's builder.buildApp built them, Vite builds every environment after
         // the post hooks; build them now, the way it would.
         if (environments.every((environment) => !environment.isBuilt)) {
@@ -155,9 +152,10 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
           ? await scan(outDir, base, options.click)
           : { faces: [], texts: new Map() }
         // Without characters to keep in every face, the build's CSS needn't be read.
-        const css = extra.chars.size
+        const css = extra.chars
           ? await parseCSS(config.root, outDir, base)
           : { faces: [], features: [] }
+        checkFamilies(extra.texts, [...faces, ...css.faces])
         warnUnbuilt([...faces, ...css.faces], emitted, warn)
         const dir = path.join(config.cacheDir, 'vite-plugin-subfont')
         await fs.rm(dir, { recursive: true, force: true })
@@ -165,7 +163,7 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
         const results = await subset({
           faces,
           texts,
-          extra: { chars: extra.chars, faces: [...faces, ...css.faces], features: css.features },
+          extra: { texts: extra.texts, faces: [...faces, ...css.faces], features: css.features },
           sources,
           outDir,
           dir,
@@ -185,8 +183,8 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
         )
         await rebuild(config.root, inlineConfig, swaps)
         info('vite-plugin-subfont:')
-        if (extra.chars.size) {
-          info(`  include and text: ${extra.files} files, ${extra.chars.size} distinct characters`)
+        if (extra.chars) {
+          info(`  include and text: ${extra.files} files, ${extra.chars} distinct characters`)
         }
         for (const r of results) info(r.summary)
         if (options.fallback) info('  (each original is kept as a fallback)')
@@ -197,6 +195,20 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
 }
 
 export default subfont
+export type { IncludeEntry }
+
+/** Fails on a family of `include` no @font-face rule has, whose characters would be lost. */
+function checkFamilies(texts: IncludedText[], faces: Face[]) {
+  const known = new Set(faces.map((face) => face.family.toLowerCase()))
+  const missing = [...new Set(texts.flatMap(({ families = [] }) => families))].filter(
+    (family) => !known.has(family.toLowerCase()),
+  )
+  if (missing.length) {
+    throw new Error(
+      `vite-plugin-subfont: no @font-face rule has the font-family ${missing.map((family) => `"${family}"`).join(', ')} of \`include\``,
+    )
+  }
+}
 
 /**
  * Warns of faces whose fonts Vite doesn't build, as in public/, without a unicode-range: left

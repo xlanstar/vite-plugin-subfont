@@ -2,59 +2,113 @@ import fs from 'node:fs/promises'
 import { glob } from 'tinyglobby'
 
 // The characters of the files `include` matches and of `text`: text the pages only show at
-// runtime, kept in every font that has them.
+// runtime, kept in the fonts that have them, of every family or of the ones an entry names.
+
+/** Text drawn in given families, rather than in any. */
+export interface IncludeEntry {
+  /** Globs, relative to Vite's `root`, of files whose characters are kept. */
+  files?: string | string[]
+  /** Characters kept. */
+  text?: string
+  /** The @font-face `font-family` names that keep them. Every family by default. */
+  family?: string | string[]
+}
+
+/** An entry's characters, and where they are kept. */
+export interface IncludedText {
+  chars: Set<number>
+  /** Undefined for every family. */
+  families?: string[]
+}
 
 const decoder = new TextDecoder('utf-8', { fatal: true })
 
 /**
- * Reads the files the patterns match, relative to `root`. Each pattern (but `!` ones) must match
- * a file, so a moved package fails the build instead of shrinking the subsets. Characters written
- * as `\uXXXX` or `\u{…}` escapes, as in minified JavaScript, count too.
+ * The entries of the `include` and `text` options: the globs and `text` given on their own make
+ * one entry, kept in every family at every weight.
+ */
+export function includeEntries(
+  include: string | IncludeEntry | (string | IncludeEntry)[] | undefined,
+  text: string | undefined,
+): IncludeEntry[] {
+  const list = [include ?? []].flat()
+  const files = list.filter((entry) => typeof entry === 'string')
+  const entries = list.filter((entry) => typeof entry !== 'string')
+  for (const entry of entries) {
+    if (!entry.files?.length && !entry.text) {
+      throw new Error('vite-plugin-subfont: each `include` entry needs `files` or `text`')
+    }
+  }
+  return files.length || text ? [{ files, text }, ...entries] : entries
+}
+
+/**
+ * Reads the files each entry's globs match, relative to `root`. Each glob (but `!` ones, which
+ * exclude files from their entry) must match a file, so a moved package fails the build instead
+ * of shrinking the subsets. Characters written as `\uXXXX` or `\u{…}` escapes, as in minified
+ * JavaScript, count too.
  */
 export async function readIncludes(
   root: string,
-  patterns: string[],
-  text: string,
+  entries: IncludeEntry[],
   warn: (message: string) => void,
 ) {
-  const negated = patterns.filter((pattern) => pattern.startsWith('!'))
   const unmatched: string[] = []
-  const files = new Set<string>()
-  for (const pattern of patterns.filter((pattern) => !pattern.startsWith('!'))) {
-    const matched = await glob([pattern, ...negated], { cwd: root, absolute: true, dot: true })
-    if (!matched.length) unmatched.push(pattern)
-    for (const file of matched) files.add(file)
+  const matches: Set<string>[] = []
+  for (const entry of entries) {
+    const patterns = [entry.files ?? []].flat()
+    const negated = patterns.filter((pattern) => pattern.startsWith('!'))
+    const files = new Set<string>()
+    for (const pattern of patterns.filter((pattern) => !pattern.startsWith('!'))) {
+      const matched = await glob([pattern, ...negated], { cwd: root, absolute: true, dot: true })
+      if (!matched.length) unmatched.push(pattern)
+      for (const file of matched) files.add(file)
+    }
+    matches.push(files)
   }
   if (unmatched.length) {
     throw new Error(
       `vite-plugin-subfont: no file matches ${unmatched.map((pattern) => `"${pattern}"`).join(', ')} of \`include\` (from ${root})`,
     )
   }
-  const chars = new Set<number>()
-  const add = (content: string) => {
-    // Surrogate pairs written as two escapes decode to one character.
-    const unescaped = content.replace(
-      /\\u(?:([\da-f]{4})|\{([\da-f]{1,6})\})/gi,
-      (escape, hex, braced) => {
-        const cp = parseInt(hex ?? braced, 16)
-        return cp <= 0x10ffff ? String.fromCodePoint(cp) : escape
-      },
-    )
-    for (const char of content + unescaped) {
-      const cp = char.codePointAt(0)!
-      if (cp < 0xd800 || cp > 0xdfff) chars.add(cp)
+  const texts: IncludedText[] = []
+  const read = new Set<string>()
+  const all = new Set<number>()
+  for (const [i, entry] of entries.entries()) {
+    const files = matches[i]
+    const chars = new Set<number>()
+    for (const file of [...files].sort()) {
+      let content: string
+      try {
+        content = decoder.decode(await fs.readFile(file))
+      } catch {
+        warn(`vite-plugin-subfont: skipped ${file} of \`include\`, as it is not UTF-8 text`)
+        continue
+      }
+      read.add(file)
+      addChars(chars, content)
     }
+    addChars(chars, entry.text ?? '')
+    for (const cp of chars) all.add(cp)
+    texts.push({
+      chars,
+      families: entry.family === undefined ? undefined : [entry.family].flat(),
+    })
   }
-  for (const file of [...files].sort()) {
-    let content: string
-    try {
-      content = decoder.decode(await fs.readFile(file))
-    } catch {
-      warn(`vite-plugin-subfont: skipped ${file} of \`include\`, as it is not UTF-8 text`)
-      continue
-    }
-    add(content)
+  return { texts, files: read.size, chars: all.size }
+}
+
+function addChars(chars: Set<number>, content: string) {
+  // Surrogate pairs written as two escapes decode to one character.
+  const unescaped = content.replace(
+    /\\u(?:([\da-f]{4})|\{([\da-f]{1,6})\})/gi,
+    (escape, hex, braced) => {
+      const cp = parseInt(hex ?? braced, 16)
+      return cp <= 0x10ffff ? String.fromCodePoint(cp) : escape
+    },
+  )
+  for (const char of content + unescaped) {
+    const cp = char.codePointAt(0)!
+    if (cp < 0xd800 || cp > 0xdfff) chars.add(cp)
   }
-  add(text)
-  return { chars, files: files.size }
 }

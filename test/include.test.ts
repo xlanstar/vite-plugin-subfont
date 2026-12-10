@@ -19,9 +19,15 @@ import { subset } from '../dist/subset.js'
 const fixture = fileURLToPath(new URL('fixture-include/', import.meta.url))
 const require = createRequire(import.meta.url)
 const vite = path.join(path.dirname(require.resolve('vite/package.json')), 'bin/vite.js')
+/** A font by its file name without `-normal.woff2`, like `inter-latin-wght`. */
 const fontsource = (name: string) =>
-  fs.readFile(require.resolve(`@fontsource-variable/inter/files/inter-${name}-wght-normal.woff2`))
+  fs.readFile(
+    require.resolve(
+      `@fontsource-variable/${name.startsWith('inter') ? 'inter' : 'source-serif-4'}/files/${name}-normal.woff2`,
+    ),
+  )
 const sfnt = async (buffer: Buffer) => new hb.Face(new hb.Blob(await convert(buffer, 'sfnt')))
+const codePoints = (text: string) => new Set([...text].map((char) => char.codePointAt(0)!))
 const sorted = (cps: Iterable<number>) => [...cps].map((cp) => String.fromCodePoint(cp)).sort()
 
 async function build(env: Record<string, string> = {}) {
@@ -38,9 +44,9 @@ async function build(env: Record<string, string> = {}) {
 }
 
 let output: string
-/** The fonts in dist/assets by name without the hash: `inter-latin` → its files. */
+/** The fonts in dist/assets by name without `-normal` and the hash: `inter-latin-wght` → its files. */
 let emitted: Map<string, string[]>
-/** The characters of the included files and `text`. */
+/** The characters of the included files, for Inter. */
 let included: Set<number>
 
 const read = (file: string) => fs.readFile(path.join(fixture, 'dist/assets', file))
@@ -53,7 +59,7 @@ const css = async () => {
 /** The emitted files of a font: [the subset, the original kept as a fallback]. */
 async function pair(name: string) {
   const original = await fontsource(name)
-  const files = emitted.get(`inter-${name}`)!
+  const files = emitted.get(name)!
   expect(files).toHaveLength(2)
   const contents = await Promise.all(files.map(read))
   const index = contents.findIndex((content) => content.equals(original))
@@ -66,49 +72,75 @@ beforeAll(async () => {
   output = await build()
   emitted = new Map()
   for (const file of await fs.readdir(path.join(fixture, 'dist/assets'))) {
-    const match = /^(.+)-wght-normal-[\w-]{8}\.woff2$/.exec(file)
+    const match = /^(.+)-normal-[\w-]{8}\.woff2$/.exec(file)
     if (match) emitted.set(match[1], [...(emitted.get(match[1]) ?? []), file])
   }
   const sources = await Promise.all(
     ['src/main.js', 'src/messages.js'].map((file) => fs.readFile(path.join(fixture, file), 'utf8')),
   )
   // messages.js writes é as an escape.
-  included = new Set([...sources.join(''), 'é', 'Xy，'].map((char) => char.codePointAt(0)!))
+  included = new Set([...sources.join(''), 'é'].map((char) => char.codePointAt(0)!))
 })
 
 describe('include and text, without scanning', () => {
   test('logs a report', () => {
     expect(output).toContain('include and text: 2 files')
     expect(output).toMatch(/inter-latin-wght-normal\.woff2 .* → .*\(\d+ chars\)/)
-    expect(output).toMatch(/inter-cyrillic-wght-normal\.woff2 .* → .*\(6 chars\)/)
+    expect(output).toMatch(/inter-cyrillic-wght-normal\.woff2 .* → .*\(7 chars\)/)
+    expect(output).toMatch(/source-serif-4-latin-opsz-normal\.woff2 .* → .*\(5 chars\)/)
   })
 
-  test('keeps the characters of the included files and text that each font has', async () => {
-    const latin = await pair('latin')
+  test('keeps the characters of each entry in the fonts of its families that have them', async () => {
+    const latin = await pair('inter-latin-wght')
     const cmap = new Set((await sfnt(latin.original)).collectUnicodes())
     const expected = [...included].filter((cp) => cp >= 0x20 && cmap.has(cp))
     expect(expected).toContain('é'.codePointAt(0))
     expect(sorted((await sfnt(await read(latin.subset))).collectUnicodes())).toEqual(
       sorted(expected),
     )
-    // In the Cyrillic font's unicode-range only.
-    const cyrillic = await pair('cyrillic')
+    // Within each font's unicode-range, and those of `text` in every family.
+    const cyrillic = await pair('inter-cyrillic-wght')
     expect(sorted((await sfnt(await read(cyrillic.subset))).collectUnicodes())).toEqual(
-      [...'Привет'].sort(),
+      [...'ПриветЖ'].sort(),
     )
+    const serif = await pair('source-serif-4-latin-opsz')
+    expect(sorted((await sfnt(await read(serif.subset))).collectUnicodes())).toEqual(
+      [...'Serif'].sort(),
+    )
+    const serifCyrillic = await pair('source-serif-4-cyrillic-opsz')
+    expect(sorted((await sfnt(await read(serifCyrillic.subset))).collectUnicodes())).toEqual(['Ж'])
   })
 
-  test('keeps every axis whole, and the features the CSS turns on', async () => {
-    const face = await sfnt(await read((await pair('latin')).subset))
-    expect(face.getAxisInfos().wght).toMatchObject({ min: 100, max: 900 })
+  test('keeps every axis whole', async () => {
+    const axes = async (name: string) =>
+      Object.fromEntries(
+        Object.entries((await sfnt(await read((await pair(name)).subset))).getAxisInfos()).map(
+          ([tag, { min, max }]) => [tag, [min, max]],
+        ),
+      )
+    expect(await axes('inter-latin-wght')).toEqual({ wght: [100, 900] })
+    expect(await axes('source-serif-4-latin-opsz')).toEqual({ wght: [200, 900], opsz: [8, 60] })
+    expect(await axes('inter-cyrillic-wght')).toEqual({ wght: [100, 900] })
+    expect(await axes('source-serif-4-cyrillic-opsz')).toEqual({ wght: [200, 900], opsz: [8, 60] })
+  })
+
+  test('keeps the features the CSS turns on', async () => {
+    const face = await sfnt(await read((await pair('inter-latin-wght')).subset))
     const features = face.getTableFeatureTags('GSUB')
     expect(features).toContain('tnum')
     expect(features).not.toContain('ss01')
   })
 
   test('leaves the fonts without included characters alone', async () => {
-    for (const name of ['greek', 'greek-ext', 'cyrillic-ext', 'vietnamese', 'latin-ext']) {
-      const [file, ...others] = emitted.get(`inter-${name}`)!
+    for (const name of [
+      ...['greek', 'greek-ext', 'cyrillic-ext', 'vietnamese', 'latin-ext'].map(
+        (subset) => `inter-${subset}-wght`,
+      ),
+      ...['greek', 'cyrillic-ext', 'vietnamese', 'latin-ext'].map(
+        (subset) => `source-serif-4-${subset}-opsz`,
+      ),
+    ]) {
+      const [file, ...others] = emitted.get(name)!
       expect(others).toEqual([])
       expect(await read(file)).toEqual(await fontsource(name))
     }
@@ -121,11 +153,11 @@ describe('include and text, without scanning', () => {
   })
 
   test('puts each original before its subset, under the characters it has', async () => {
-    const { subset, full } = await pair('latin')
+    const { subset, full } = await pair('inter-latin-wght')
     const rules = (await css()).match(/@font-face\s*\{[^}]*\}/g)!
     const at = (file: string) => rules.findIndex((rule) => rule.includes(`/assets/${file}`))
     expect(at(full)).toBe(at(subset) - 1)
-    const original = await fontsource('latin')
+    const original = await fontsource('inter-latin-wght')
     const ranges = /unicode-range:([^;}]+)/.exec(rules[at(full)])![1]
     const covered = new Set(
       ranges.split(',').flatMap((range) => {
@@ -144,7 +176,7 @@ describe('include and text, without scanning', () => {
   })
 
   test('Chromium downloads the original only for characters its subset lacks', async () => {
-    const { subset, full } = await pair('latin')
+    const { subset, full } = await pair('inter-latin-wght')
     const outDir = path.join(fixture, 'dist')
     const browser = await chromium.launch()
     try {
@@ -195,8 +227,23 @@ describe('include and text, without scanning', () => {
     ).rejects.toThrow('vite-plugin-subfont: no file matches "missing/**" of `include`')
   })
 
+  test('fails when no @font-face rule has a family', async () => {
+    await expect(
+      build({ FIXTURE_MISSING_FAMILY: '1' }).catch((error) => {
+        throw new Error(stripVTControlCharacters(String(error.stderr)))
+      }),
+    ).rejects.toThrow(
+      'vite-plugin-subfont: no @font-face rule has the font-family "Nope" of `include`',
+    )
+  })
+
   test('needs include or text without scanning', () => {
     expect(() => subfont({ scan: false })).toThrow('`scan: false`')
+    expect(() => subfont({ scan: false, include: [] })).toThrow('`scan: false`')
+  })
+
+  test('validates the entries of include', () => {
+    expect(() => subfont({ include: [{ family: 'F' }] })).toThrow('needs `files` or `text`')
   })
 })
 
@@ -239,7 +286,7 @@ describe('include, with the scan', () => {
         const results = await subset({
           faces,
           texts: new Map([[key, new Set('Hi')]]),
-          extra: { chars: new Set([...text].map((c) => c.codePointAt(0)!)), faces, features: [] },
+          extra: { texts: [{ chars: codePoints(text) }], faces, features: [] },
           sources: new Map([
             ['fill.woff2', [file('latin')]],
             ['ext.woff2', [file('latin-ext')]],

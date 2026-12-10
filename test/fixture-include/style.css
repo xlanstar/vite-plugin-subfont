@@ -1,7 +1,12 @@
 @import '@fontsource-variable/inter';
+@import '@fontsource-variable/source-serif-4/opsz.css';
 
 body {
   font-family: 'Inter Variable', sans-serif;
+}
+h1 {
+  font-family: 'Source Serif 4 Variable', serif;
+  font-weight: 700;
 }
 .num {
   font-variant-numeric: tabular-nums;
