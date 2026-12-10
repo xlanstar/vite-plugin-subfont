@@ -13,13 +13,13 @@
     "vite-plugin",
     "woff2"
   ],
-  "homepage": "https://github.com/xLanStar/vite-plugin-subfont#readme",
-  "bugs": "https://github.com/xLanStar/vite-plugin-subfont/issues",
+  "homepage": "https://github.com/xlanstar/vite-plugin-subfont#readme",
+  "bugs": "https://github.com/xlanstar/vite-plugin-subfont/issues",
   "license": "MIT",
   "author": "xlanstar <danny95624268@gmail.com>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/xLanStar/vite-plugin-subfont.git"
+    "url": "git+https://github.com/xlanstar/vite-plugin-subfont.git"
   },
   "files": [
     "dist"
