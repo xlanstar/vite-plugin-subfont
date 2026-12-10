@@ -85,9 +85,9 @@ beforeAll(async () => {
 describe('include and text, without scanning', () => {
   test('logs a report', () => {
     expect(output).toContain('include and text: 2 files')
-    expect(output).toMatch(/inter-latin-wght-normal\.woff2 .* → .*\(\d+ chars\)/)
+    expect(output).toMatch(/inter-latin-wght-normal\.woff2 .* → .*\(\d+ chars, wght 400–600\)/)
     expect(output).toMatch(/inter-cyrillic-wght-normal\.woff2 .* → .*\(7 chars\)/)
-    expect(output).toMatch(/source-serif-4-latin-opsz-normal\.woff2 .* → .*\(5 chars\)/)
+    expect(output).toMatch(/source-serif-4-latin-opsz-normal\.woff2 .* → .*\(5 chars, wght 700\)/)
   })
 
   test('keeps the characters of each entry in the fonts of its families that have them', async () => {
@@ -111,15 +111,17 @@ describe('include and text, without scanning', () => {
     expect(sorted((await sfnt(await read(serifCyrillic.subset))).collectUnicodes())).toEqual(['Ж'])
   })
 
-  test('keeps every axis whole', async () => {
+  test("narrows wght to an entry's weights, and keeps the other axes whole", async () => {
     const axes = async (name: string) =>
       Object.fromEntries(
         Object.entries((await sfnt(await read((await pair(name)).subset))).getAxisInfos()).map(
           ([tag, { min, max }]) => [tag, [min, max]],
         ),
       )
-    expect(await axes('inter-latin-wght')).toEqual({ wght: [100, 900] })
-    expect(await axes('source-serif-4-latin-opsz')).toEqual({ wght: [200, 900], opsz: [8, 60] })
+    expect(await axes('inter-latin-wght')).toEqual({ wght: [400, 600] })
+    // Pinned at 700, so wght is gone.
+    expect(await axes('source-serif-4-latin-opsz')).toEqual({ opsz: [8, 60] })
+    // `text` has no weight.
     expect(await axes('inter-cyrillic-wght')).toEqual({ wght: [100, 900] })
     expect(await axes('source-serif-4-cyrillic-opsz')).toEqual({ wght: [200, 900], opsz: [8, 60] })
   })
@@ -244,6 +246,9 @@ describe('include and text, without scanning', () => {
 
   test('validates the entries of include', () => {
     expect(() => subfont({ include: [{ family: 'F' }] })).toThrow('needs `files` or `text`')
+    expect(() => subfont({ include: [{ text: 'a', weight: [0, 400] }] })).toThrow(
+      'weights are from 1 to 1000',
+    )
   })
 })
 
@@ -307,4 +312,48 @@ describe('include, with the scan', () => {
       }
     },
   )
+})
+
+describe('include entries with weights', () => {
+  // Faces of one family at single weights: an entry at 700 only reaches the 700 face, and one at
+  // 500, which no face has, every face, as the browser picks the nearest.
+  test.for([
+    { weight: 700, kept: ['bold.woff2'] },
+    { weight: 500, kept: ['bold.woff2', 'regular.woff2'] },
+  ])('keeps the characters at $weight in the faces of that weight', async ({ weight, kept }) => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'subfont-'))
+    try {
+      const fonts = path.join(dir, 'fonts')
+      await fs.mkdir(fonts)
+      const inter =
+        require.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')
+      const face = (url: string, weight: string) => ({
+        family: 'F',
+        style: 'normal',
+        weight,
+        unicodeRange: '',
+        url,
+      })
+      const faces = [face('regular.woff2', '400'), face('bold.woff2', '700')]
+      for (const { url } of faces) await fs.copyFile(inter, path.join(fonts, url))
+      const results = await subset({
+        faces: [],
+        texts: new Map(),
+        extra: {
+          texts: [{ chars: codePoints('Ab'), families: ['f'], weight: [weight, weight] }],
+          faces,
+          features: [],
+        },
+        sources: new Map(faces.map(({ url }) => [url, [path.join(fonts, url)]])),
+        outDir: dir,
+        dir,
+        fallback: false,
+        warn: () => {},
+        info: () => {},
+      })
+      expect(results.map((result) => path.basename(result.subset)).sort()).toEqual(kept)
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true })
+    }
+  })
 })

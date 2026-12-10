@@ -6,7 +6,8 @@ import type { Face, FontProps, Texts } from './scan.js'
 // Attributes each character to the font file the browser draws it with, then subsets each file
 // to its characters, the axis values it is drawn at and the features it needs. A file that draws
 // no character is dropped, with its @font-face rules. The characters of `include` and `text` are
-// kept in every file of their families that has them, at every axis value.
+// kept in every file of their families and weights that has them, at every value of the axes
+// but those of the weights given.
 
 /** OpenType features browsers apply without CSS asking (HarfBuzz's shapers, Chrome's text-spacing-trim). */
 const defaultFeatures = [
@@ -191,7 +192,7 @@ export async function subset({
     const used = usageOf(usage, url)
     for (const cp of extraUsed.chars) used.chars.add(cp)
     for (const feature of extraUsed.features) used.features.add(feature)
-    for (const [tag, values] of extraUsed.axes) used.axes.set(tag, values)
+    for (const [tag, values] of extraUsed.axes) addAxisValues(used, tag, values)
   }
 
   const undrawn = reportUndrawn(
@@ -335,13 +336,14 @@ function attribute(texts: Texts, known: KnownFace[], files: Map<string, FontFile
 }
 
 /**
- * The usage of `include` and `text`: each face of an entry's families keeps the characters its
- * unicode-range covers and its file has, with the features the CSS turns on, and every axis whole.
+ * The usage of `include` and `text`: each face of an entry's families and weights keeps the
+ * characters its unicode-range covers and its file has, with the features the CSS turns on. Its
+ * `wght` axis narrows to the entry's weights, if given; the other axes are kept whole.
  */
 function include({ texts, features }: Extra, faces: KnownFace[], files: Map<string, FontFile>) {
   const usage: Usage = new Map()
-  for (const { chars, families } of texts) {
-    for (const face of entryFaces(faces, families)) {
+  for (const { chars, families, weight } of texts) {
+    for (const face of entryFaces(faces, families, weight)) {
       const { font } = files.get(face.url)!
       const kept = [...chars].filter(
         (cp) => cp >= 0x20 && covers(face, cp) && font.unicodes.has(cp),
@@ -351,17 +353,53 @@ function include({ texts, features }: Extra, faces: KnownFace[], files: Map<stri
       for (const cp of kept) used.chars.add(cp)
       for (const feature of features) used.features.add(feature)
       if (used.chars.has(0x2044)) for (const feature of fractionFeatures) used.features.add(feature)
-      for (const tag of Object.keys(font.axes)) used.axes.set(tag, null)
+      for (const [tag, axis] of Object.entries(font.axes)) {
+        const values =
+          tag === 'wght' && weight
+            ? new Set(
+                weight.map((value) => clamp(clamp(value, ...face.weight), axis.min, axis.max)),
+              )
+            : null
+        addAxisValues(used, tag, values)
+      }
     }
   }
   return usage
 }
 
-/** The faces of an entry's families, all of them by default. */
-function entryFaces(faces: KnownFace[], families: string[] | undefined) {
+/**
+ * The faces of an entry's families (all of them by default) that its weights may be drawn with:
+ * those whose weight range meets the entry's, or a family's every face when none does, as the
+ * browser then picks the nearest weight.
+ */
+function entryFaces(
+  faces: KnownFace[],
+  families: string[] | undefined,
+  weight: readonly [number, number] | undefined,
+) {
   // Family names match case-insensitively.
   const names = families?.map((family) => family.toLowerCase())
-  return names ? faces.filter((face) => names.includes(face.family.toLowerCase())) : faces
+  const named = names ? faces.filter((face) => names.includes(face.family.toLowerCase())) : faces
+  if (!weight) return named
+  const byFamily = new Map<string, KnownFace[]>()
+  for (const face of named) {
+    const family = face.family.toLowerCase()
+    byFamily.set(family, [...(byFamily.get(family) ?? []), face])
+  }
+  return [...byFamily.values()].flatMap((family) => {
+    const weighted = family.filter(
+      (face) => face.weight[0] <= weight[1] && weight[0] <= face.weight[1],
+    )
+    return weighted.length ? weighted : family
+  })
+}
+
+/** Adds the values an axis is drawn at; null keeps the axis whole, whatever else is drawn. */
+function addAxisValues(used: FileUsage, tag: string, values: Set<number> | null) {
+  const current = used.axes.get(tag)
+  if (current === null) return
+  if (values === null) used.axes.set(tag, null)
+  else used.axes.set(tag, new Set([...(current ?? []), ...values]))
 }
 
 /** Browsers substitute spaces and skip default ignorables, so the fonts needn't have them. */
@@ -396,7 +434,7 @@ function reportUndrawn(
   }
   const extraMissing = new Set(
     extra.texts.flatMap(({ chars, families }) => {
-      const candidates = entryFaces(faces, families)
+      const candidates = entryFaces(faces, families, undefined)
       return [...chars].filter((cp) => !drawn(cp, candidates))
     }),
   )

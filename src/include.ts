@@ -4,7 +4,7 @@ import { glob } from 'tinyglobby'
 // The characters of the files `include` matches and of `text`: text the pages only show at
 // runtime, kept in the fonts that have them, of every family or of the ones an entry names.
 
-/** Text drawn in given families, rather than in any. */
+/** Text drawn in given families or at given weights, rather than in any. */
 export interface IncludeEntry {
   /** Globs, relative to Vite's `root`, of files whose characters are kept. */
   files?: string | string[]
@@ -12,6 +12,11 @@ export interface IncludeEntry {
   text?: string
   /** The @font-face `font-family` names that keep them. Every family by default. */
   family?: string | string[]
+  /**
+   * The weights they are drawn at: the faces of other weights don't keep them, and variable
+   * fonts' `wght` axis narrows to them. Every weight by default.
+   */
+  weight?: number | [min: number, max: number]
 }
 
 /** An entry's characters, and where they are kept. */
@@ -19,6 +24,7 @@ export interface IncludedText {
   chars: Set<number>
   /** Undefined for every family. */
   families?: string[]
+  weight?: readonly [number, number]
 }
 
 const decoder = new TextDecoder('utf-8', { fatal: true })
@@ -35,6 +41,12 @@ export function includeEntries(
   const files = list.filter((entry) => typeof entry === 'string')
   const entries = list.filter((entry) => typeof entry !== 'string')
   for (const entry of entries) {
+    const weights = [entry.weight ?? []].flat()
+    if (weights.some((weight) => !(weight >= 1 && weight <= 1000))) {
+      throw new Error(
+        `vite-plugin-subfont: \`include\` weights are from 1 to 1000, not ${weights.join(', ')}`,
+      )
+    }
     if (!entry.files?.length && !entry.text) {
       throw new Error('vite-plugin-subfont: each `include` entry needs `files` or `text`')
     }
@@ -90,9 +102,11 @@ export async function readIncludes(
     }
     addChars(chars, entry.text ?? '')
     for (const cp of chars) all.add(cp)
+    const weights = [entry.weight ?? []].flat()
     texts.push({
       chars,
       families: entry.family === undefined ? undefined : [entry.family].flat(),
+      weight: weights.length ? [Math.min(...weights), Math.max(...weights)] : undefined,
     })
   }
   return { texts, files: read.size, chars: all.size }

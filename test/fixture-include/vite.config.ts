@@ -13,14 +13,14 @@ export default defineConfig({
     subfont({
       scan: false,
       include: [
-        // The app's text, set in Inter only.
-        { files: 'src/**/*.js', family: 'Inter Variable' },
-        // A heading, set in Source Serif 4. Family names match case-insensitively.
-        { text: 'Serif', family: 'source serif 4 variable' },
+        // The app's text, set in Inter only, at 400 to 600.
+        { files: 'src/**/*.js', family: 'Inter Variable', weight: [400, 600] },
+        // A heading, set in Source Serif 4 at 700. Family names match case-insensitively.
+        { text: 'Serif', family: 'source serif 4 variable', weight: 700 },
         ...(process.env.FIXTURE_MISSING ? ['missing/**'] : []),
         ...(process.env.FIXTURE_MISSING_FAMILY ? [{ text: 'a', family: 'Nope' }] : []),
       ],
-      // In every family. No web font has the full-width comma.
+      // In every family, at every weight. No web font has the full-width comma.
       text: 'Ж，',
       fallback: true,
     }),

@@ -24,7 +24,7 @@ export interface SubfontOptions {
    * Globs, relative to Vite's `root`, of files whose characters are kept in every font that has
    * them, at every weight and axis value: text the pages only show at runtime, like translations
    * or a date library's locale. Each glob (but `!` ones) must match a file. An entry can name the
-   * families its files and text are drawn in instead.
+   * families and weights its files and text are drawn in instead.
    */
   include?: string | IncludeEntry | (string | IncludeEntry)[]
   /** Characters kept like those of `include`'s files, such as what `Intl` formatting outputs. */

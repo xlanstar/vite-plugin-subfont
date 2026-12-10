@@ -58,8 +58,8 @@ which loads the plugins from it.
   disclosures reveal keeps its glyphs. Without it, only the text visible on load is kept.
 - `include?: string | IncludeEntry | (string | IncludeEntry)[]` — globs, relative to Vite's
   `root`, of files whose characters every font keeps (those it has, within its `unicode-range`),
-  at every weight and axis value; or entries that name the families their files and text are
-  drawn in. See [Text shown at runtime](#text-shown-at-runtime).
+  at every weight and axis value; or entries that name the families and weights their files and
+  text are drawn in. See [Text shown at runtime](#text-shown-at-runtime).
 - `text?: string` — characters kept like those of `include`.
 - `scan?: boolean` — `false` skips Chromium: the fonts keep the characters of `include` and `text`
   only. Defaults to `true`.
@@ -91,26 +91,28 @@ subfont({
 - Every `@font-face` rule keeps the characters its file has within its `unicode-range`, so a
   Latin font doesn't take Chinese characters. A rule whose file has none of them is left alone,
   unless the scan finds text drawn with it.
-- The characters carry no weight, style or size, so variable fonts keep every axis whole, and the fonts keep the OpenType features any
+- The characters carry no weight, style or size (unless an entry gives weights, see below), so
+  variable fonts keep every axis whole, and the fonts keep the OpenType features any
   `font-variant*` or `font-feature-settings` in the built CSS turns on. A font only downloaded
   for characters it lacks isn't removed when it has some of these.
 - Each glob (except `!` negations) must match at least one file, or the build fails: a package
   that moved its files would otherwise shrink the subsets silently.
 
-Text drawn in some families only can say so with an entry, so the other families don't keep its
-characters:
+Text drawn in some families or at some weights only can say so with an entry, so the other
+families don't keep its characters and variable fonts narrow their `wght` axis:
 
 ```ts
 subfont({
   include: [
-    // UI strings, set in Noto Sans TC.
+    // UI strings, set in Noto Sans TC at 400 to 700.
     {
       files: ['src/**/*.{ts,tsx}', 'node_modules/date-fns/locale/zh-TW/**'],
       family: 'Noto Sans TC',
+      weight: [400, 700],
     },
-    // Headings, set in a display font.
-    { text: '設定帳號通知', family: 'Display' },
-    // Code, set in a monospace font.
+    // Headings, set in a display font at 800.
+    { text: '設定帳號通知', family: 'Display', weight: 800 },
+    // Code, set in a monospace font at any weight.
     { files: 'src/snippets/**', family: ['JetBrains Mono', 'Fira Code'] },
   ],
   scan: false,
@@ -121,6 +123,13 @@ subfont({
   `!` globs exclude files from their entry. An entry needs either.
 - `family?: string | string[]` — the `font-family` names of the `@font-face` rules that keep
   them, matched case-insensitively. Every family by default. A name no rule has fails the build.
+- `weight?: number | [min, max]` — the weights they are drawn at. Each family's faces whose
+  `font-weight` meets them keep the characters (every face of the family when none does, as the
+  browser then picks the nearest), and variable fonts' `wght` axis narrows to them, or to the
+  values drawn on the pages too. Every weight by default.
+
+Other axes (`wdth`, `opsz`, `ital`, `slnt` and custom ones) are always kept whole for these
+characters, as are both styles: entries don't say which they are drawn at.
 
 With `scan: false`, the plugin reads the `@font-face` rules of every `.css` file in the client
 `outDir` with Lightning CSS (a dependency of Vite 8; with Vite 7, install `lightningcss`). With the
