@@ -109,8 +109,8 @@ function toFace(properties: FontFaceProperty[], sheet: URL, base: URL): Face | u
       }
     }
   }
-  if (!face.family || !face.url || /^data:/i.test(face.url)) return
-  face.url = relativeURL(new URL(face.url, sheet), base)
+  if (!face.family || !face.url) return
+  face.url = /^data:/i.test(face.url) ? 'data:' : relativeURL(new URL(face.url, sheet), base)
   return face
 }
 

@@ -206,12 +206,17 @@ describe('manually declared fonts', () => {
     expect(output).not.toMatch(/fallback\.ttf .* → /)
   })
 
-  test('leaves the fonts in public/ alone', async () => {
+  test('leaves the fonts in public/ alone, and warns of those without a unicode-range', async () => {
     expect(await fs.readFile(path.join(fixture, 'dist/fonts/public.woff2'))).toEqual(
       sources['public/fonts/public.woff2'],
     )
     expect(await css()).toContain('url(/fonts/public.woff2)')
-    expect(output).not.toContain('public.woff2')
+    expect(output).not.toMatch(/public\.woff2 .* → /)
+    expect(output).toContain(
+      'vite-plugin-subfont: fonts/public.woff2 ("Public") is not built by Vite, so it is left whole, and has no unicode-range',
+    )
+    // Fonts with a unicode-range, or that Vite builds, aren't warned of.
+    expect(output.match(/is not built by Vite/g)).toHaveLength(1)
   })
 
   test('keeps two fonts with the same file name whole, with a warning', async () => {

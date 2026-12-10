@@ -12,7 +12,8 @@ export default defineConfig({
     subfont({
       scan: false,
       include: ['src/**/*.js', ...(process.env.FIXTURE_MISSING ? ['missing/**'] : [])],
-      text: 'Xy',
+      // No web font has the full-width comma.
+      text: 'Xy，',
       fallback: true,
     }),
   ],

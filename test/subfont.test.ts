@@ -25,7 +25,7 @@ const inter = 'inter-latin-wght-normal'
 const serif = 'source-serif-4-latin-opsz-normal'
 
 async function build(variant?: 'FIXTURE_BASELINE' | 'FIXTURE_BUILDER') {
-  const { stdout } = await promisify(execFile)(process.execPath, [vite, 'build'], {
+  const { stdout, stderr } = await promisify(execFile)(process.execPath, [vite, 'build'], {
     cwd: fixture,
     env: {
       ...process.env,
@@ -35,7 +35,8 @@ async function build(variant?: 'FIXTURE_BASELINE' | 'FIXTURE_BUILDER') {
       ...(variant && { [variant]: '1' }),
     },
   })
-  return stdout
+  // Vite logs warnings to stderr.
+  return stripVTControlCharacters(stdout + stderr)
 }
 
 /** Emitted fonts by name without the hash: `inter-latin-wght-normal` → `assets/inter-…-Ab12Cd34.woff2`. */
@@ -81,6 +82,13 @@ describe('subfont', () => {
     expect(report).toMatch(/inter-latin-wght-normal\.woff2 .* → .*\(24 chars, wght 400–700\)/)
     expect(report).toMatch(
       /source-serif-4-latin-opsz-normal\.woff2 .* → .*\(30 chars, wght 400–600, opsz 24–56\)/,
+    )
+  })
+
+  test('reports the characters no web font has, by font-family', () => {
+    expect(report).toContain(
+      'vite-plugin-subfont: no web font has these characters, so browsers draw them with a system font:\n' +
+        '  "Inter Variable", sans-serif: 中 ，\n',
     )
   })
 
@@ -178,6 +186,7 @@ describe('subfont', () => {
         walk(root)
         for (const node of elements) {
           if (['TITLE', 'SCRIPT'].includes(node.nodeName)) continue
+          if (node.attributes?.includes('system')) continue
           const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId: node.nodeId })
           const text = node
             .children!.map((child) => child.nodeValue)

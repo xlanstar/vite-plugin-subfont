@@ -24,7 +24,10 @@ export interface Face {
   style: string
   weight: string
   unicodeRange: string
-  /** The font's URL, made relative to the build's base when it belongs to the build. */
+  /**
+   * The font's URL, made relative to the build's base when it belongs to the build; `data:` for
+   * an inlined font.
+   */
   url: string
 }
 
@@ -248,13 +251,14 @@ function collectFaces(): Face[] {
         const get = (name: string) => rule.style.getPropertyValue(name)
         const url = /url\(\s*["']?([^"')]+)/.exec(get('src'))?.[1]
         if (!url) continue
-        const { origin, pathname } = new URL(url, base)
+        const { origin, pathname, protocol } = new URL(url, base)
         faces.push({
           family: unquote(get('font-family')),
           style: get('font-style') || 'normal',
           weight: get('font-weight') || '400',
           unicodeRange: get('unicode-range'),
-          url: origin + pathname,
+          // Inlined fonts are only told apart from the others.
+          url: protocol === 'data:' ? 'data:' : origin + pathname,
         })
       } else if (rule instanceof CSSGroupingRule) walk(rule.cssRules, base)
     }

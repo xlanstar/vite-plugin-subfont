@@ -84,11 +84,14 @@ export interface SubsetOptions {
   extra: Extra
   /** Emitted font (relative to the base, like `assets/…`) → its source paths. */
   sources: Map<string, string[]>
+  /** The client build's output, where the fonts the build doesn't emit are looked up. */
+  outDir: string
   /** Where the subsets are written. */
   dir: string
   /** Whether the originals stay as fallbacks, so dropped faces are kept whole instead. */
   fallback: boolean
   warn: (message: string) => void
+  info: (message: string) => void
 }
 
 /** A font file and what it covers. */
@@ -116,9 +119,11 @@ export async function subset({
   texts,
   extra,
   sources,
+  outDir,
   dir,
   fallback,
   warn,
+  info,
 }: SubsetOptions): Promise<Subset[]> {
   // The build with the subsets swaps fonts by file name, which must then name a single emitted
   // font: identical files under one name are fine, as they are emitted once.
@@ -136,7 +141,13 @@ export async function subset({
       .map((source) => path.basename(source))
       .find((name) => names.get(name)!.size > 1)
 
-  const files = await loadFonts([...faces, ...extra.faces], sources)
+  const allFaces = [...faces, ...extra.faces]
+  const files = await loadFonts(allFaces, (url) => sources.get(url)?.[0])
+  // Fonts the build doesn't emit, like those in public/: never subset, only checked for the
+  // characters no font has.
+  const others = await loadFonts(allFaces, (url) =>
+    sources.has(url) || /^[a-z][a-z\d+.-]*:/i.test(url) ? undefined : path.join(outDir, url),
+  )
   const known = parseFaces(faces).filter((face) => files.has(face.url))
   const { usage: all, picks } = attribute(texts, known, files)
   const included = include(
@@ -182,6 +193,15 @@ export async function subset({
     for (const [tag, values] of extraUsed.axes) used.axes.set(tag, values)
   }
 
+  const undrawn = reportUndrawn(
+    picks,
+    extra,
+    parseFaces(allFaces),
+    (url) => files.get(url) ?? others.get(url),
+  )
+  if (undrawn.scanned) warn(undrawn.scanned)
+  if (undrawn.included) info(undrawn.included)
+
   const results: Subset[] = []
   for (const [url, used] of [...usage, ...[...dropped].map((url) => [url, null] as const)]) {
     const paths = sources.get(url)!
@@ -197,15 +217,18 @@ export async function subset({
   return results.sort((a, b) => a.summary.localeCompare(b.summary))
 }
 
-/** Reads every face's font file concurrently, keyed by URL in the order the faces name them. */
-async function loadFonts(faces: Face[], sources: Map<string, string[]>) {
+/**
+ * Reads the font files of the faces `pathOf` finds concurrently, keyed by URL in the order the
+ * faces name them. Files that can't be read are left out.
+ */
+async function loadFonts(faces: Face[], pathOf: (url: string) => string | undefined) {
   const { convert } = await import('fontverter')
   const hb = await import('harfbuzzjs')
   const entries = await Promise.all(
     [...new Set(faces.map((face) => face.url))].map(async (url) => {
-      const paths = sources.get(url)
-      if (!paths) return []
-      const buffer = await fs.readFile(paths[0])
+      const file = pathOf(url)
+      const buffer = file && (await fs.readFile(file).catch(() => undefined))
+      if (!buffer) return []
       const face = new hb.Face(new hb.Blob(await convert(buffer, 'sfnt')))
       const font: Font = { unicodes: new Set(face.collectUnicodes()), axes: face.getAxisInfos() }
       return [[url, { buffer, font }] as const]
@@ -327,6 +350,59 @@ function include({ chars, features }: Extra, faces: KnownFace[], files: Map<stri
     for (const tag of Object.keys(font.axes)) used.axes.set(tag, null)
   }
   return usage
+}
+
+/** Browsers substitute spaces and skip default ignorables, so the fonts needn't have them. */
+const unrendered = /^[\s\p{Default_Ignorable_Code_Point}]$/u
+
+/**
+ * Messages listing the characters no face has, so browsers draw them with a system font: first
+ * those of the scanned text, by font-family, then those of `include` and `text`. Faces whose
+ * file can't be read count as having every character their unicode-range covers.
+ */
+function reportUndrawn(
+  picks: Map<string, Map<number, string | undefined>>,
+  extra: Extra,
+  faces: KnownFace[],
+  fileOf: (url: string) => FontFile | undefined,
+) {
+  const draws = (face: KnownFace, cp: number) =>
+    covers(face, cp) && (fileOf(face.url)?.font.unicodes.has(cp) ?? true)
+  const drawn = (cp: number, candidates: KnownFace[]) =>
+    cp < 0x20 || unrendered.test(String.fromCodePoint(cp)) || candidates.some((f) => draws(f, cp))
+  const byFamily = new Map<string, Set<number>>()
+  for (const [key, chars] of picks) {
+    const family = (JSON.parse(key) as FontProps)[0]
+    const { families } = parseFontProps(key).props
+    // Text set in system fonts only is meant to be.
+    const candidates = faces.filter((face) => families.includes(face.family))
+    if (!candidates.length) continue
+    for (const [cp, url] of chars) {
+      if (url || drawn(cp, candidates)) continue
+      byFamily.set(family, (byFamily.get(family) ?? new Set()).add(cp))
+    }
+  }
+  const extraMissing = [...extra.chars].filter((cp) => !drawn(cp, faces))
+  const list = (cps: Iterable<number>) => {
+    const sorted = [...cps].sort((a, b) => a - b)
+    const shown = sorted.slice(0, 100).map((cp) => {
+      const char = String.fromCodePoint(cp)
+      return /^[\p{L}\p{M}\p{N}\p{P}\p{S}]$/u.test(char)
+        ? char
+        : `U+${cp.toString(16).toUpperCase().padStart(4, '0')}`
+    })
+    return shown.join(' ') + (sorted.length > 100 ? ` … (${sorted.length - 100} more)` : '')
+  }
+  return {
+    scanned:
+      byFamily.size &&
+      'vite-plugin-subfont: no web font has these characters, so browsers draw them with a system font:\n' +
+        [...byFamily].map(([family, cps]) => `  ${family}: ${list(cps)}`).join('\n'),
+    included:
+      extraMissing.length &&
+      faces.length &&
+      `vite-plugin-subfont: no web font has these characters of \`include\` and \`text\`: ${list(extraMissing)}`,
+  }
 }
 
 function usageOf(usage: Usage, url: string) {

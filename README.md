@@ -135,6 +135,14 @@ Vite then emits the font with a hashed name and the plugin subsets it, while
 `/fonts/fonts.css` still works for anything that loads it from `public/`, as its relative
 `url()`s resolve next to it.
 
+### Diagnostics
+
+- **Characters no web font has**, which browsers draw with a system font: as a warning, those the
+  pages draw in a `font-family` with web fonts, by family; as information, those of `include`
+  and `text`. Spaces and default-ignorable characters are left out.
+- **Fonts Vite doesn't build without a `unicode-range`**, such as those in `public/`: see
+  [Fonts in `public/`](#fonts-in-public).
+
 ## How it works
 
 1. **Scan.** After the build (unless `scan: false`), Chromium (with reduced motion) loads every `.html` file in the

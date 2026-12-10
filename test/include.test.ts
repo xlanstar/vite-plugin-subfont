@@ -73,7 +73,7 @@ beforeAll(async () => {
     ['src/main.js', 'src/messages.js'].map((file) => fs.readFile(path.join(fixture, file), 'utf8')),
   )
   // messages.js writes é as an escape.
-  included = new Set([...sources.join(''), 'é', 'Xy'].map((char) => char.codePointAt(0)!))
+  included = new Set([...sources.join(''), 'é', 'Xy，'].map((char) => char.codePointAt(0)!))
 })
 
 describe('include and text, without scanning', () => {
@@ -112,6 +112,12 @@ describe('include and text, without scanning', () => {
       expect(others).toEqual([])
       expect(await read(file)).toEqual(await fontsource(name))
     }
+  })
+
+  test('reports the characters no web font has', () => {
+    expect(output).toContain(
+      'vite-plugin-subfont: no web font has these characters of `include` and `text`: ，\n',
+    )
   })
 
   test('puts each original before its subset, under the characters it has', async () => {
@@ -238,9 +244,11 @@ describe('include, with the scan', () => {
             ['fill.woff2', [file('latin')]],
             ['ext.woff2', [file('latin-ext')]],
           ]),
+          outDir: dir,
           dir,
           fallback: false,
           warn: () => {},
+          info: () => {},
         })
         const ext = results.find((result) => result.sources[0] === file('latin-ext'))!
         expect(ext.drop).toBe(drop)

@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import type { InlineConfig, Plugin, ResolvedConfig } from 'vite'
 import { parseCSS } from './css.js'
 import { readIncludes } from './include.js'
-import { scan } from './scan.js'
+import { type Face, scan } from './scan.js'
 import { subset } from './subset.js'
 
 // Shrinks each font Vite emits to the characters, weights and optical sizes the pages render
@@ -70,6 +70,8 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
   }
   /** Emitted font (relative to the base, like `assets/…`) → its source paths. */
   const sources = new Map<string, string[]>()
+  /** Every font the client build emits, with or without a source. */
+  const emitted = new Set<string>()
   /** Whether generateBundle ran for a client build, which then reaches buildApp. */
   let sawClient = false
   const rewritten = Object.entries(subsets || {}).filter(([, swap]) => swap.drop || swap.fallback)
@@ -97,6 +99,7 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
       sawClient = true
       for (const file of Object.values(bundle)) {
         if (file.type !== 'asset' || !fontRE.test(file.fileName)) continue
+        emitted.add(file.fileName)
         // Fonts a plugin emits without a source file can't be swapped.
         if (!file.originalFileNames.length) continue
         // Identical files are emitted once, from all their paths, in no set order: sorted, as the
@@ -155,6 +158,7 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
         const css = extra.chars.size
           ? await parseCSS(config.root, outDir, base)
           : { faces: [], features: [] }
+        warnUnbuilt([...faces, ...css.faces], emitted, warn)
         const dir = path.join(config.cacheDir, 'vite-plugin-subfont')
         await fs.rm(dir, { recursive: true, force: true })
         await fs.mkdir(dir, { recursive: true })
@@ -163,9 +167,11 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
           texts,
           extra: { chars: extra.chars, faces: [...faces, ...css.faces], features: css.features },
           sources,
+          outDir,
           dir,
           fallback: !!options.fallback,
           warn,
+          info,
         })
         if (!results.length) return
 
@@ -191,6 +197,24 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
 }
 
 export default subfont
+
+/**
+ * Warns of faces whose fonts Vite doesn't build, as in public/, without a unicode-range: left
+ * whole, they are downloaded for any character the faces before them lack.
+ */
+function warnUnbuilt(faces: Face[], emitted: Set<string>, warn: (message: string) => void) {
+  const warned = new Set<string>()
+  for (const { url, family, unicodeRange } of faces) {
+    if (emitted.has(url) || warned.has(url) || url.startsWith('data:')) continue
+    if (unicodeRange && !/^U\+0*-10FFFF$/i.test(unicodeRange.trim())) continue
+    warned.add(url)
+    warn(
+      `vite-plugin-subfont: ${url} ("${family}") is not built by Vite, so it is left whole, and has no unicode-range, ` +
+        'so browsers download all of it for any character the fonts before it lack. ' +
+        'See "Fonts in public/" in the README.',
+    )
+  }
+}
 
 /**
  * Rewrites the @font-face rules whose first url() is a subset the alias inlines: those of a
