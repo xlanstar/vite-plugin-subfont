@@ -13,6 +13,7 @@ export default defineConfig({
       scan: false,
       include: ['src/**/*.js', ...(process.env.FIXTURE_MISSING ? ['missing/**'] : [])],
       text: 'Xy',
+      fallback: true,
     }),
   ],
 })

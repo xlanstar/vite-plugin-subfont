@@ -64,6 +64,8 @@ export interface Subset {
    * by this subset (of no characters) inlined in them.
    */
   drop: boolean
+  /** The original's characters, as ranges. */
+  ranges: [number, number][]
   summary: string
 }
 
@@ -84,6 +86,8 @@ export interface SubsetOptions {
   sources: Map<string, string[]>
   /** Where the subsets are written. */
   dir: string
+  /** Whether the originals stay as fallbacks, so dropped faces are kept whole instead. */
+  fallback: boolean
   warn: (message: string) => void
 }
 
@@ -113,6 +117,7 @@ export async function subset({
   extra,
   sources,
   dir,
+  fallback,
   warn,
 }: SubsetOptions): Promise<Subset[]> {
   // The build with the subsets swaps fonts by file name, which must then name a single emitted
@@ -186,7 +191,7 @@ export async function subset({
       continue
     }
     const name = path.basename(paths[0])
-    const result = await writeSubset(files.get(url)!, used, paths, path.join(dir, name))
+    const result = await writeSubset(files.get(url)!, used, paths, path.join(dir, name), fallback)
     if (result) results.push(result)
   }
   return results.sort((a, b) => a.summary.localeCompare(b.summary))
@@ -380,6 +385,7 @@ async function writeSubset(
   used: FileUsage | null,
   sources: string[],
   file: string,
+  fallback: boolean,
 ): Promise<Subset | undefined> {
   const subsetFont = (await import('subset-font')).default
   const variationAxes = used ? narrowedAxes(used.axes, font) : {}
@@ -395,12 +401,16 @@ async function writeSubset(
   if (used && output.length >= buffer.length) return
   await fs.writeFile(file, output, { flag: 'wx' })
   const name = path.basename(file)
+  const ranges = toRanges(font.unicodes)
   if (!used) {
     return {
       sources,
       subset: file,
       drop: true,
-      summary: `  ${name}  ${kb(buffer.length)} → @font-face removed  (0 chars)`,
+      ranges,
+      summary: fallback
+        ? `  ${name}  ${kb(buffer.length)} → fallback only  (0 chars)`
+        : `  ${name}  ${kb(buffer.length)} → @font-face removed  (0 chars)`,
     }
   }
   const axes = Object.entries(variationAxes).map(([tag, v]) =>
@@ -410,8 +420,20 @@ async function writeSubset(
     sources,
     subset: file,
     drop: false,
+    ranges,
     summary: `  ${name}  ${kb(buffer.length)} → ${kb(output.length)}  (${[`${used.chars.size} chars`, ...axes].join(', ')})`,
   }
+}
+
+/** Code points as sorted, merged [first, last] ranges. */
+function toRanges(cps: Iterable<number>) {
+  const ranges: [number, number][] = []
+  for (const cp of [...cps].sort((a, b) => a - b)) {
+    const last = ranges.at(-1)
+    if (last && cp === last[1] + 1) last[1] = cp
+    else ranges.push([cp, cp])
+  }
+  return ranges
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)

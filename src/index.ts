@@ -34,14 +34,26 @@ export interface SubfontOptions {
    * in every @font-face rule of the built CSS.
    */
   scan?: boolean
+  /**
+   * Keeps each subset font's original too, as a fallback that browsers only download for the
+   * characters it has and the subset lacks, like text users type.
+   */
+  fallback?: boolean
 }
 
 /**
- * Set for the build with the subsets: original font path → its subset, and whether to drop its
- * @font-face rules, as JSON. Not prefixed with VITE_, which Vite exposes to client code.
+ * Set for the build with the subsets: original font path → its subset, whether to drop its
+ * @font-face rules, and the original's characters when it stays as a fallback, as JSON. Not
+ * prefixed with VITE_, which Vite exposes to client code.
  */
 const env = 'SUBFONT_SUBSETS'
-type Swaps = Record<string, { subset: string; drop: boolean }>
+interface Swap {
+  subset: string
+  drop: boolean
+  /** The original's characters, as ranges: it is kept as a fallback. */
+  fallback?: [number, number][]
+}
+type Swaps = Record<string, Swap>
 const fontRE = /\.(woff2?|ttf|otf)$/
 /** The modules vite:css compiles. */
 const cssRE = /\.(css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/
@@ -60,7 +72,7 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
   const sources = new Map<string, string[]>()
   /** Whether generateBundle ran for a client build, which then reaches buildApp. */
   let sawClient = false
-  const dropped = Object.values(subsets || {}).flatMap(({ subset, drop }) => (drop ? [subset] : []))
+  const rewritten = Object.entries(subsets || {}).filter(([, swap]) => swap.drop || swap.fallback)
 
   const plugin: Plugin = {
     name: 'vite-plugin-subfont',
@@ -72,10 +84,10 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
     config() {
       if (!subsets) return
       // CSS url()s only go through aliases, not plugin resolveId hooks.
-      const alias = Object.entries(subsets).map(([source, { subset, drop }]) => ({
+      const alias = Object.entries(subsets).map(([source, { subset, drop, fallback }]) => ({
         find: new RegExp(`^(?:[^?]*/)?${escapeRegExp(path.basename(source))}(\\?.*)?$`),
-        // Inlined, for dropFaces to find.
-        replacement: drop ? `${subset}?inline` : `${subset}$1`,
+        // Inlined, for rewriteFaces to find.
+        replacement: drop || fallback ? `${subset}?inline` : `${subset}$1`,
       }))
       return { resolve: { alias } }
     },
@@ -152,13 +164,17 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
           extra: { chars: extra.chars, faces: [...faces, ...css.faces], features: css.features },
           sources,
           dir,
+          fallback: !!options.fallback,
           warn,
         })
         if (!results.length) return
 
         const swaps: Swaps = Object.fromEntries(
           results.flatMap((r) =>
-            r.sources.map((source) => [source, { subset: r.subset, drop: r.drop }]),
+            r.sources.map((source) => [
+              source,
+              { subset: r.subset, drop: r.drop, ...(options.fallback && { fallback: r.ranges }) },
+            ]),
           ),
         )
         await rebuild(config.root, inlineConfig, swaps)
@@ -167,40 +183,146 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
           info(`  include and text: ${extra.files} files, ${extra.chars.size} distinct characters`)
         }
         for (const r of results) info(r.summary)
+        if (options.fallback) info('  (each original is kept as a fallback)')
       },
     },
   }
-  return dropped.length ? [plugin, dropFaces(dropped)] : [plugin]
+  return rewritten.length ? [plugin, rewriteFaces(rewritten)] : [plugin]
 }
 
 export default subfont
 
 /**
- * Removes the @font-face rules whose first url() is a dropped font, which the alias inlines as
- * its subset. Not enforced 'post' like the main plugin: it must see the CSS after vite:css has
- * inlined its @imports and resolved its url()s, and before vite:css-post takes it.
+ * Rewrites the @font-face rules whose first url() is a subset the alias inlines: those of a
+ * dropped font are removed, and those of a font kept as a fallback get a copy before them, of
+ * the original under the characters it has, which browsers try after the subset. Not enforced
+ * 'post' like the main plugin: it must see the CSS after vite:css has inlined its @imports and
+ * resolved its url()s, and before vite:css-post takes it.
  */
-function dropFaces(subsets: string[]): Plugin {
-  /** The subsets in base64, as their data URLs end. */
-  let markers: string[] = []
+function rewriteFaces(swaps: [source: string, Swap][]): Plugin {
+  interface Entry extends Swap {
+    source: string
+    /** The subset in base64, as its data URL ends. */
+    marker: string
+    buffer: Buffer
+  }
+  let entries: Entry[] = []
+  /** Per environment, the reference of each font emitted. */
+  const references = new WeakMap<object, Map<string, string>>()
   return {
-    name: 'vite-plugin-subfont:drop-faces',
+    name: 'vite-plugin-subfont:rewrite-faces',
     apply: 'build',
     async buildStart() {
-      markers = await Promise.all(
-        subsets.map(async (file) => (await fs.readFile(file)).toString('base64')),
+      entries = await Promise.all(
+        swaps.map(async ([source, swap]) => {
+          const buffer = await fs.readFile(swap.subset)
+          return { ...swap, source, buffer, marker: buffer.toString('base64') }
+        }),
       )
     },
-    transform(code, id) {
-      if (!cssRE.test(id) || !markers.some((marker) => code.includes(marker))) return
-      const css = code.replace(/@font-face\s*\{[^{}]*\}/g, (rule) => {
-        const url = /url\(\s*["']?([^"')]+)/.exec(rule)?.[1] ?? ''
-        return markers.some((marker) => url.endsWith(marker)) ? '' : rule
-      })
+    async transform(code, id) {
+      if (!cssRE.test(id)) return
+      const found = entries.filter((entry) => code.includes(entry.marker))
+      if (!found.length) return
+      const { environment } = this
+      // Fonts are only emitted for the client.
+      const emit = environment.config.consumer === 'client'
+      const refs = references.get(environment) ?? new Map<string, string>()
+      references.set(environment, refs)
+      /** A url() Vite replaces with the emitted file's URL. */
+      const url = async (file: string, source?: Buffer) => {
+        let ref = refs.get(file)
+        if (!ref) {
+          ref = this.emitFile({
+            type: 'asset',
+            name: path.basename(file),
+            source: source ?? (await fs.readFile(file)),
+          })
+          refs.set(file, ref)
+        }
+        return `url(__VITE_ASSET__${ref}__)`
+      }
+      const rules = [...code.matchAll(/@font-face\s*\{[^{}]*\}/g)]
+      let css = ''
+      let last = 0
+      for (const { 0: rule, index } of rules) {
+        const first = /url\(\s*(["']?)([^"')]+)\1\s*\)/.exec(rule)
+        const entry = first && found.find((entry) => first[2].endsWith(entry.marker))
+        if (!entry) continue
+        let replacement = ''
+        if (entry.fallback && emit) {
+          const full = fallbackRule(
+            swapURL(rule, first[0], await url(entry.source)),
+            entry.fallback,
+          )
+          const subset = inlined(environment.config.build.assetsInlineLimit, entry)
+            ? rule
+            : swapURL(rule, first[0], await url(entry.subset, entry.buffer))
+          replacement = entry.drop ? full : full + subset
+        } else if (!entry.drop) replacement = rule
+        css += code.slice(last, index) + replacement
+        last = index + rule.length
+      }
+      css += code.slice(last)
       // vite:css-post drops the CSS's map in builds.
       return { code: css, map: { mappings: '' } }
     },
   }
+}
+
+/** Replaces a url() in a rule; `$` in references isn't a replacement pattern. */
+const swapURL = (rule: string, from: string, to: string) => rule.replace(from, () => to)
+
+/** Whether Vite would inline the subset, under `build.assetsInlineLimit`. */
+function inlined(
+  limit: number | ((file: string, content: Buffer) => boolean | undefined),
+  { subset, buffer }: { subset: string; buffer: Buffer },
+) {
+  return (
+    (typeof limit === 'function' ? limit(subset, buffer) : undefined) ??
+    buffer.length < (typeof limit === 'number' ? limit : 4096)
+  )
+}
+
+/**
+ * The rule of a fallback: its unicode-range is the original's characters, within the rule's own,
+ * so browsers only download it for characters it has. Empty when it has none of them.
+ */
+function fallbackRule(rule: string, chars: [number, number][]) {
+  const declared = /unicode-range\s*:\s*([^;}]+)/i.exec(rule)
+  const within = declared
+    ? merge(
+        [...declared[1].matchAll(/U\+([\da-f?]+)(?:-([\da-f]+))?/gi)].map(([, from, to]) => [
+          parseInt(from.replaceAll('?', '0'), 16),
+          parseInt((to ?? from).replaceAll('?', 'f'), 16),
+        ]),
+      )
+    : [[0, 0x10ffff] as [number, number]]
+  const ranges: [number, number][] = []
+  for (const [from, to] of chars) {
+    for (const [min, max] of within) {
+      if (from <= max && min <= to) ranges.push([Math.max(from, min), Math.min(to, max)])
+    }
+  }
+  if (!ranges.length) return ''
+  const hex = (n: number) => n.toString(16).toUpperCase()
+  const range = merge(ranges)
+    .map(([from, to]) => `U+${hex(from)}${from === to ? '' : `-${hex(to)}`}`)
+    .join(',')
+  return declared
+    ? rule.replace(declared[0], `unicode-range:${range}`)
+    : rule.replace(/;?\s*\}$/, `;unicode-range:${range}}`)
+}
+
+/** Sorted, merged ranges. */
+function merge(ranges: [number, number][] | number[][]) {
+  const merged: [number, number][] = []
+  for (const [from, to] of [...ranges].sort((a, b) => a[0] - b[0])) {
+    const last = merged.at(-1)
+    if (last && from <= last[1] + 1) last[1] = Math.max(last[1], to)
+    else merged.push([from, to])
+  }
+  return merged
 }
 
 /** The inline config of the build with the subsets: the same as this build's, from the same file. */

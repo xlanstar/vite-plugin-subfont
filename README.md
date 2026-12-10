@@ -62,6 +62,8 @@ which loads the plugins from it.
 - `text?: string` — characters kept like those of `include`.
 - `scan?: boolean` — `false` skips Chromium: the fonts keep the characters of `include` and `text`
   only. Defaults to `true`.
+- `fallback?: boolean` — keeps each subset font's original too, which browsers download only for
+  characters the subset lacks. See [Fallback to the originals](#fallback-to-the-originals).
 
 ### Text shown at runtime
 
@@ -99,6 +101,16 @@ With `scan: false`, the plugin reads the `@font-face` rules of every `.css` file
 `outDir` with Lightning CSS (a dependency of Vite 8; with Vite 7, install `lightningcss`). With the
 scan, the characters of `include` and `text` are added to those the pages draw.
 
+### Fallback to the originals
+
+Text users type, like chat messages, always needs characters no subset has, and mixing the
+subset's glyphs with a system font's in one line looks off. `fallback: true` emits each subset
+font's original as well, in an `@font-face` rule placed before the subset's (browsers try a
+family's later rules first) whose `unicode-range` is the original's characters within the rule's
+own. So browsers download the original only for a character the subset lacks and the original
+has; characters the original lacks too, like emoji, don't trigger it. A font whose rules would be
+removed (see [How it works](#how-it-works)) keeps only the original's rule.
+
 ## How it works
 
 1. **Scan.** After the build (unless `scan: false`), Chromium (with reduced motion) loads every `.html` file in the
@@ -124,7 +136,8 @@ scan, the characters of `include` and `text` are added to those the pages draw.
    process, because building again in the same one would reuse modules Node already cached, like
    a prerender's server bundle. Subsets under `build.assetsInlineLimit` get inlined as data URLs.
    A font whose faces are removed is inlined too, which marks the `@font-face` rules to remove
-   once Vite has compiled the CSS, `@import`s included.
+   once Vite has compiled the CSS, `@import`s included. With `fallback`, subsets are marked the
+   same way, to add the original's rule before each of theirs.
 
 ## Limitations
 
@@ -132,12 +145,14 @@ scan, the characters of `include` and `text` are added to those the pages draw.
 - Only text the scan reaches is kept: what is visible on load, at the breakpoints, and after each
   `click`, plus the characters of `include` and `text`. Other text (fetched at runtime, typed by
   users, behind hovers or several clicks) falls back to the next font in the `font-family` list
-  for the missing characters.
+  for the missing characters, or to the original with `fallback`.
 - Canvas text is only seen through `fillText` and `strokeText`.
 - Only fonts Vite emits from your sources are subset; fonts in `public/` or loaded from other
   origins are left alone.
 - With `scan: false`, only the `@font-face` rules of `.css` files in the client `outDir` are
   read, not those in `<style>` elements or CSS inlined into JavaScript.
+- With `fallback`, a subset font referenced from JavaScript (not CSS) is inlined as a data URL,
+  and a `url()` query string on it is dropped.
 - Pages must be in `outDir` when Vite's build finishes. Tools that write HTML after calling Vite's
   `build()` themselves, such as vite-ssg, are not supported.
 - The second build loads the same config file with the same inline options; a programmatic build

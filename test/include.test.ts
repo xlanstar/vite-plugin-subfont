@@ -7,12 +7,14 @@ import { fileURLToPath } from 'node:url'
 import { promisify, stripVTControlCharacters } from 'node:util'
 import { convert } from 'fontverter'
 import * as hb from 'harfbuzzjs'
+import { chromium } from 'playwright'
 import { beforeAll, describe, expect, test } from 'vitest'
 import subfont from '../dist/index.js'
+import { resolveFile } from '../dist/scan.js'
 import { subset } from '../dist/subset.js'
 
 // Builds test/fixture-include, a page whose text only exists at runtime, with `scan: false`: the
-// fonts keep the characters of `include` and `text`.
+// fonts keep the characters of `include` and `text`, and the originals stay as fallbacks.
 
 const fixture = fileURLToPath(new URL('fixture-include/', import.meta.url))
 const require = createRequire(import.meta.url)
@@ -42,13 +44,21 @@ let emitted: Map<string, string[]>
 let included: Set<number>
 
 const read = (file: string) => fs.readFile(path.join(fixture, 'dist/assets', file))
-/** The subset a font was replaced with. */
-async function subsetOf(name: string) {
+const css = async () => {
+  const [file] = (await fs.readdir(path.join(fixture, 'dist/assets'))).filter((file) =>
+    file.endsWith('.css'),
+  )
+  return (await read(file)).toString()
+}
+/** The emitted files of a font: [the subset, the original kept as a fallback]. */
+async function pair(name: string) {
   const original = await fontsource(name)
-  const [file, ...others] = emitted.get(`inter-${name}`)!
-  expect(others).toEqual([])
-  expect(await read(file)).not.toEqual(original)
-  return { subset: file, original }
+  const files = emitted.get(`inter-${name}`)!
+  expect(files).toHaveLength(2)
+  const contents = await Promise.all(files.map(read))
+  const index = contents.findIndex((content) => content.equals(original))
+  expect(index).toBeGreaterThanOrEqual(0)
+  return { subset: files[1 - index], full: files[index], original }
 }
 
 beforeAll(async () => {
@@ -74,7 +84,7 @@ describe('include and text, without scanning', () => {
   })
 
   test('keeps the characters of the included files and text that each font has', async () => {
-    const latin = await subsetOf('latin')
+    const latin = await pair('latin')
     const cmap = new Set((await sfnt(latin.original)).collectUnicodes())
     const expected = [...included].filter((cp) => cp >= 0x20 && cmap.has(cp))
     expect(expected).toContain('é'.codePointAt(0))
@@ -82,14 +92,14 @@ describe('include and text, without scanning', () => {
       sorted(expected),
     )
     // In the Cyrillic font's unicode-range only.
-    const cyrillic = await subsetOf('cyrillic')
+    const cyrillic = await pair('cyrillic')
     expect(sorted((await sfnt(await read(cyrillic.subset))).collectUnicodes())).toEqual(
       [...'Привет'].sort(),
     )
   })
 
   test('keeps every axis whole, and the features the CSS turns on', async () => {
-    const face = await sfnt(await read((await subsetOf('latin')).subset))
+    const face = await sfnt(await read((await pair('latin')).subset))
     expect(face.getAxisInfos().wght).toMatchObject({ min: 100, max: 900 })
     const features = face.getTableFeatureTags('GSUB')
     expect(features).toContain('tnum')
@@ -101,6 +111,73 @@ describe('include and text, without scanning', () => {
       const [file, ...others] = emitted.get(`inter-${name}`)!
       expect(others).toEqual([])
       expect(await read(file)).toEqual(await fontsource(name))
+    }
+  })
+
+  test('puts each original before its subset, under the characters it has', async () => {
+    const { subset, full } = await pair('latin')
+    const rules = (await css()).match(/@font-face\s*\{[^}]*\}/g)!
+    const at = (file: string) => rules.findIndex((rule) => rule.includes(`/assets/${file}`))
+    expect(at(full)).toBe(at(subset) - 1)
+    const original = await fontsource('latin')
+    const ranges = /unicode-range:([^;}]+)/.exec(rules[at(full)])![1]
+    const covered = new Set(
+      ranges.split(',').flatMap((range) => {
+        const [from, to = from] = range.replace('U+', '').split('-')
+        const cps = []
+        for (let cp = parseInt(from, 16); cp <= parseInt(to, 16); cp++) cps.push(cp)
+        return cps
+      }),
+    )
+    // The original's characters within the rule's unicode-range: U+0000-00FF covers U+0000,
+    // which Inter has, but not U+00AD, which it lacks.
+    expect(covered.has(0x61)).toBe(true)
+    expect(covered.has(0xad)).toBe(false)
+    const cmap = new Set((await sfnt(original)).collectUnicodes())
+    expect([...covered].filter((cp) => !cmap.has(cp))).toEqual([])
+  })
+
+  test('Chromium downloads the original only for characters its subset lacks', async () => {
+    const { subset, full } = await pair('latin')
+    const outDir = path.join(fixture, 'dist')
+    const browser = await chromium.launch()
+    try {
+      const context = await browser.newContext()
+      const requested: string[] = []
+      await context.route('**/*', async (route) => {
+        const { pathname } = new URL(route.request().url())
+        requested.push(pathname)
+        const file = await resolveFile(outDir, decodeURIComponent(pathname))
+        return route.fulfill(file ? { path: file } : { status: 404 })
+      })
+      const page = await context.newPage()
+      const cdp = await context.newCDPSession(page)
+      await page.goto('http://fixture.test/', { waitUntil: 'networkidle' })
+      await page.evaluate(() => document.fonts.ready)
+      expect(requested).toContain(`/assets/${subset}`)
+      expect(requested).not.toContain(`/assets/${full}`)
+
+      // ¿ is in no included file.
+      expect(included.has('¿'.codePointAt(0)!)).toBe(false)
+      await page.evaluate(() => {
+        const p = document.body.appendChild(document.createElement('p'))
+        p.id = 'typed'
+        p.textContent = '¿Qué?'
+      })
+      await page.waitForLoadState('networkidle')
+      await page.evaluate(() => document.fonts.ready)
+      expect(requested).toContain(`/assets/${full}`)
+      await cdp.send('DOM.enable')
+      await cdp.send('CSS.enable')
+      const { root } = await cdp.send('DOM.getDocument', { depth: -1 })
+      const { nodeId } = await cdp.send('DOM.querySelector', {
+        nodeId: root.nodeId,
+        selector: '#typed',
+      })
+      const { fonts } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId })
+      expect(fonts.map((font) => [font.familyName, font.isCustomFont])).toEqual([['Inter', true]])
+    } finally {
+      await browser.close()
     }
   })
 
@@ -162,6 +239,7 @@ describe('include, with the scan', () => {
             ['ext.woff2', [file('latin-ext')]],
           ]),
           dir,
+          fallback: false,
           warn: () => {},
         })
         const ext = results.find((result) => result.sources[0] === file('latin-ext'))!
