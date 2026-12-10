@@ -28,6 +28,12 @@ export interface SubfontOptions {
   include?: string | string[]
   /** Characters kept like those of `include`'s files, such as what `Intl` formatting outputs. */
   text?: string
+  /**
+   * Whether to load the pages in Chromium and keep the text they draw (default `true`). With
+   * `false`, Playwright isn't needed: the fonts keep the characters of `include` and `text` only,
+   * in every @font-face rule of the built CSS.
+   */
+  scan?: boolean
 }
 
 /**
@@ -44,6 +50,12 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
   const subsets = process.env[env] && (JSON.parse(process.env[env]) as Swaps)
   const include = [options.include ?? []].flat()
   const text = options.text ?? ''
+  const scanPages = options.scan ?? true
+  if (!scanPages && !include.length && !text) {
+    throw new Error(
+      'vite-plugin-subfont: with `scan: false`, the fonts keep the characters of `include` and `text` only: set either.',
+    )
+  }
   /** Emitted font (relative to the base, like `assets/…`) → its source paths. */
   const sources = new Map<string, string[]>()
   /** Whether generateBundle ran for a client build, which then reaches buildApp. */
@@ -124,7 +136,9 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
         }
         const outDir = path.resolve(config.root, client.config.build.outDir)
         const { base } = client.config
-        const { faces, texts } = await scan(outDir, base, options.click)
+        const { faces, texts } = scanPages
+          ? await scan(outDir, base, options.click)
+          : { faces: [], texts: new Map() }
         // Without characters to keep in every face, the build's CSS needn't be read.
         const css = extra.chars.size
           ? await parseCSS(config.root, outDir, base)

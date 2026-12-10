@@ -1,15 +1,121 @@
+import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { promisify, stripVTControlCharacters } from 'node:util'
 import { convert } from 'fontverter'
 import * as hb from 'harfbuzzjs'
-import { describe, expect, test } from 'vitest'
+import { beforeAll, describe, expect, test } from 'vitest'
+import subfont from '../dist/index.js'
 import { subset } from '../dist/subset.js'
 
+// Builds test/fixture-include, a page whose text only exists at runtime, with `scan: false`: the
+// fonts keep the characters of `include` and `text`.
+
+const fixture = fileURLToPath(new URL('fixture-include/', import.meta.url))
 const require = createRequire(import.meta.url)
+const vite = path.join(path.dirname(require.resolve('vite/package.json')), 'bin/vite.js')
+const fontsource = (name: string) =>
+  fs.readFile(require.resolve(`@fontsource-variable/inter/files/inter-${name}-wght-normal.woff2`))
 const sfnt = async (buffer: Buffer) => new hb.Face(new hb.Blob(await convert(buffer, 'sfnt')))
 const sorted = (cps: Iterable<number>) => [...cps].map((cp) => String.fromCodePoint(cp)).sort()
+
+async function build(env: Record<string, string> = {}) {
+  const { stdout, stderr } = await promisify(execFile)(process.execPath, [vite, 'build'], {
+    cwd: fixture,
+    // No browser to launch: the build must not need one.
+    env: {
+      ...process.env,
+      PLAYWRIGHT_BROWSERS_PATH: path.join(os.tmpdir(), 'no-browsers'),
+      ...env,
+    },
+  })
+  return stripVTControlCharacters(stdout + stderr)
+}
+
+let output: string
+/** The fonts in dist/assets by name without the hash: `inter-latin` → its files. */
+let emitted: Map<string, string[]>
+/** The characters of the included files and `text`. */
+let included: Set<number>
+
+const read = (file: string) => fs.readFile(path.join(fixture, 'dist/assets', file))
+/** The subset a font was replaced with. */
+async function subsetOf(name: string) {
+  const original = await fontsource(name)
+  const [file, ...others] = emitted.get(`inter-${name}`)!
+  expect(others).toEqual([])
+  expect(await read(file)).not.toEqual(original)
+  return { subset: file, original }
+}
+
+beforeAll(async () => {
+  await fs.rm(path.join(fixture, 'dist'), { recursive: true, force: true })
+  output = await build()
+  emitted = new Map()
+  for (const file of await fs.readdir(path.join(fixture, 'dist/assets'))) {
+    const match = /^(.+)-wght-normal-[\w-]{8}\.woff2$/.exec(file)
+    if (match) emitted.set(match[1], [...(emitted.get(match[1]) ?? []), file])
+  }
+  const sources = await Promise.all(
+    ['src/main.js', 'src/messages.js'].map((file) => fs.readFile(path.join(fixture, file), 'utf8')),
+  )
+  // messages.js writes é as an escape.
+  included = new Set([...sources.join(''), 'é', 'Xy'].map((char) => char.codePointAt(0)!))
+})
+
+describe('include and text, without scanning', () => {
+  test('logs a report', () => {
+    expect(output).toContain('include and text: 2 files')
+    expect(output).toMatch(/inter-latin-wght-normal\.woff2 .* → .*\(\d+ chars\)/)
+    expect(output).toMatch(/inter-cyrillic-wght-normal\.woff2 .* → .*\(6 chars\)/)
+  })
+
+  test('keeps the characters of the included files and text that each font has', async () => {
+    const latin = await subsetOf('latin')
+    const cmap = new Set((await sfnt(latin.original)).collectUnicodes())
+    const expected = [...included].filter((cp) => cp >= 0x20 && cmap.has(cp))
+    expect(expected).toContain('é'.codePointAt(0))
+    expect(sorted((await sfnt(await read(latin.subset))).collectUnicodes())).toEqual(
+      sorted(expected),
+    )
+    // In the Cyrillic font's unicode-range only.
+    const cyrillic = await subsetOf('cyrillic')
+    expect(sorted((await sfnt(await read(cyrillic.subset))).collectUnicodes())).toEqual(
+      [...'Привет'].sort(),
+    )
+  })
+
+  test('keeps every axis whole, and the features the CSS turns on', async () => {
+    const face = await sfnt(await read((await subsetOf('latin')).subset))
+    expect(face.getAxisInfos().wght).toMatchObject({ min: 100, max: 900 })
+    const features = face.getTableFeatureTags('GSUB')
+    expect(features).toContain('tnum')
+    expect(features).not.toContain('ss01')
+  })
+
+  test('leaves the fonts without included characters alone', async () => {
+    for (const name of ['greek', 'greek-ext', 'cyrillic-ext', 'vietnamese', 'latin-ext']) {
+      const [file, ...others] = emitted.get(`inter-${name}`)!
+      expect(others).toEqual([])
+      expect(await read(file)).toEqual(await fontsource(name))
+    }
+  })
+
+  test('fails when a glob matches no file', async () => {
+    await expect(
+      build({ FIXTURE_MISSING: '1' }).catch((error) => {
+        throw new Error(stripVTControlCharacters(String(error.stderr)))
+      }),
+    ).rejects.toThrow('vite-plugin-subfont: no file matches "missing/**" of `include`')
+  })
+
+  test('needs include or text without scanning', () => {
+    expect(() => subfont({ scan: false })).toThrow('`scan: false`')
+  })
+})
 
 describe('include, with the scan', () => {
   // A face whose file lacks the text drawn under its unicode-range is dropped, unless it has

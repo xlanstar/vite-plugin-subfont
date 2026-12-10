@@ -2,5 +2,11 @@
   "$schema": "./node_modules/oxfmt/configuration_schema.json",
   "semi": false,
   "singleQuote": true,
-  "ignorePatterns": ["dist", "test/fixture/dist*", "test/fixture-manual/dist", "CHANGELOG.md"]
+  "ignorePatterns": [
+    "dist",
+    "test/fixture/dist*",
+    "test/fixture-manual/dist",
+    "test/fixture-include/dist",
+    "CHANGELOG.md"
+  ]
 }

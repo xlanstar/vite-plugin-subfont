@@ -7,3 +7,4 @@ test/fixture-manual/public
 test/fixture-manual/.vite
 test/fixture/.vite-builder
 test/fixture/.vite-watch
+test/fixture-include/.vite

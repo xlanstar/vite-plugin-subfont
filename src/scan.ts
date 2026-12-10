@@ -86,7 +86,8 @@ async function launch(): Promise<Browser> {
     playwright = await import('playwright')
   } catch (error) {
     throw new Error(
-      'vite-plugin-subfont needs Playwright: install the `playwright` package, then run `npx playwright install chromium`.',
+      'vite-plugin-subfont needs Playwright to scan the pages: install the `playwright` package, then run `npx playwright install chromium`. ' +
+        'Or keep only the characters of `include` and `text`, with `scan: false`.',
       { cause: error },
     )
   }

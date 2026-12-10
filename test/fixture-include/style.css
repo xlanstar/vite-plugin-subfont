@@ -1,0 +1,8 @@
+@import '@fontsource-variable/inter';
+
+body {
+  font-family: 'Inter Variable', sans-serif;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}

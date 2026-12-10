@@ -15,7 +15,7 @@ vite-plugin-subfont:
 It suits sites whose build writes static HTML pages to the client `outDir`: multi-page Vite apps
 and frameworks that prerender during `vite build`, such as TanStack Start. For text that only
 appears at runtime, as in single-page apps, list the files it comes from with
-[`include`](#text-shown-at-runtime).
+[`include`](#text-shown-at-runtime); when they cover all the text, `scan: false` skips Chromium.
 
 ## Install
 
@@ -23,6 +23,9 @@ appears at runtime, as in single-page apps, list the files it comes from with
 npm i -D vite-plugin-subfont playwright
 npx playwright install chromium
 ```
+
+Playwright is only needed to scan the pages: with `scan: false`, install `vite-plugin-subfont`
+alone.
 
 Requires Vite 7 or later (it runs in the `buildApp` plugin hook, added in Vite 7) and Node.js
 `^20.19.0 || >=22.12.0`. Bun works too.
@@ -57,6 +60,8 @@ which loads the plugins from it.
   every font keeps (those it has, within its `unicode-range`), at every weight and axis value. See
   [Text shown at runtime](#text-shown-at-runtime).
 - `text?: string` — characters kept like those of `include`.
+- `scan?: boolean` — `false` skips Chromium: the fonts keep the characters of `include` and `text`
+  only. Defaults to `true`.
 
 ### Text shown at runtime
 
@@ -73,6 +78,8 @@ subfont({
   ],
   // Characters no file has, such as those Intl formatting outputs.
   text: '週',
+  // The files above have all the text: don't load the pages in Chromium.
+  scan: false,
 })
 ```
 
@@ -88,13 +95,13 @@ subfont({
 - Each glob (except `!` negations) must match at least one file, or the build fails: a package
   that moved its files would otherwise shrink the subsets silently.
 
-The plugin finds the `@font-face` rules in every `.css` file in the client `outDir`, with
-Lightning CSS (a dependency of Vite 8; with Vite 7, install `lightningcss`), and adds the
-characters of `include` and `text` to those the pages draw.
+With `scan: false`, the plugin reads the `@font-face` rules of every `.css` file in the client
+`outDir` with Lightning CSS (a dependency of Vite 8; with Vite 7, install `lightningcss`). With the
+scan, the characters of `include` and `text` are added to those the pages draw.
 
 ## How it works
 
-1. **Scan.** After the build, Chromium (with reduced motion) loads every `.html` file in the
+1. **Scan.** After the build (unless `scan: false`), Chromium (with reduced motion) loads every `.html` file in the
    client `outDir`, served without opening a port. Each page is measured at 320px, 1920px and on
    both sides of every width media query in its CSS. For each visible text node it records the
    computed font properties (family, weight, style, size, stretch, optical sizing, variation
@@ -129,6 +136,8 @@ characters of `include` and `text` to those the pages draw.
 - Canvas text is only seen through `fillText` and `strokeText`.
 - Only fonts Vite emits from your sources are subset; fonts in `public/` or loaded from other
   origins are left alone.
+- With `scan: false`, only the `@font-face` rules of `.css` files in the client `outDir` are
+  read, not those in `<style>` elements or CSS inlined into JavaScript.
 - Pages must be in `outDir` when Vite's build finishes. Tools that write HTML after calling Vite's
   `build()` themselves, such as vite-ssg, are not supported.
 - The second build loads the same config file with the same inline options; a programmatic build
