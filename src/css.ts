@@ -9,6 +9,7 @@ import { featureTags } from './subset.js'
 
 type LightningCSS = typeof import('lightningcss')
 type FontFaceProperty = import('lightningcss').FontFaceProperty
+type FontWeight = import('lightningcss').FontWeight
 
 const origin = 'http://vite-plugin-subfont.test'
 
@@ -85,15 +86,7 @@ function toFace(properties: FontFaceProperty[], sheet: URL, base: URL): Face | u
         face.style = property.value.type
         break
       case 'font-weight': {
-        const [min, max] = property.value.map((weight) =>
-          weight.type !== 'absolute'
-            ? 400
-            : weight.value.type === 'weight'
-              ? weight.value.value
-              : weight.value.type === 'bold'
-                ? 700
-                : 400,
-        )
+        const [min, max] = property.value.map(weightNumber)
         face.weight = min === max ? `${min}` : `${min} ${max}`
         break
       }
@@ -114,6 +107,13 @@ function toFace(properties: FontFaceProperty[], sheet: URL, base: URL): Face | u
   if (!face.family || !face.url) return
   face.url = /^data:/i.test(face.url) ? 'data:' : relativeURL(new URL(face.url, sheet), base)
   return face
+}
+
+/** A `font-weight` value as a number; relative ones, invalid in @font-face, count as normal. */
+function weightNumber(weight: FontWeight) {
+  if (weight.type !== 'absolute') return 400
+  if (weight.value.type === 'weight') return weight.value.value
+  return weight.value.type === 'bold' ? 700 : 400
 }
 
 const hex = (n: number) => n.toString(16).toUpperCase()
