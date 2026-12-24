@@ -115,6 +115,8 @@ interface FileUsage {
   axes: Map<string, Set<number> | null>
 }
 type Usage = Map<string, FileUsage>
+/** Per texts key: each character's font file, if any has it. */
+type Picks = Map<string, Map<number, string | undefined>>
 
 export async function subset({
   faces,
@@ -129,14 +131,7 @@ export async function subset({
 }: SubsetOptions): Promise<Subset[]> {
   // The build with the subsets swaps fonts by file name, which must then name a single emitted
   // font: identical files under one name are fine, as they are emitted once.
-  const names = new Map<string, Set<string>>()
-  for (const [url, paths] of sources) {
-    for (const source of paths) {
-      const name = path.basename(source)
-      names.set(name, (names.get(name) ?? new Set()).add(url))
-    }
-  }
-
+  const names = urlsByName(sources)
   const sharedName = (url: string) =>
     sources
       .get(url)!
@@ -151,52 +146,23 @@ export async function subset({
     sources.has(url) || /^[a-z][a-z\d+.-]*:/i.test(url) ? undefined : path.join(outDir, url),
   )
   const known = parseFaces(faces).filter((face) => files.has(face.url))
-  const { usage: all, picks } = attribute(texts, known, files)
+  const attributed = attribute(texts, known, files)
   const included = include(
     extra,
     parseFaces(extra.faces).filter((face) => files.has(face.url)),
     files,
   )
-  let usage = all
-  // Files only downloaded for characters they lack: without their faces, the browser falls back
-  // as before, unless they were the only faces of their style or weight covering a character,
-  // as it then turns to the family's others. Those are kept, with no characters.
-  const dropped = new Set(
-    [...all]
-      .filter(([url, used]) => !used.chars.size && !sharedName(url) && !included.has(url))
-      .map(([url]) => url),
+  const { usage, dropped } = dropUndrawn(
+    texts,
+    known,
+    files,
+    attributed,
+    (url) => !sharedName(url) && !included.has(url),
   )
-  while (dropped.size) {
-    const without = attribute(
-      texts,
-      known.filter((face) => !dropped.has(face.url)),
-      files,
-    )
-    let changed = false
-    for (const [key, chars] of without.picks) {
-      const { families } = parseFontProps(key).props
-      for (const [cp, url] of chars) {
-        if (picks.get(key)!.get(cp) === url) continue
-        changed = true
-        for (const face of known) {
-          if (families.includes(face.family) && covers(face, cp)) dropped.delete(face.url)
-        }
-      }
-    }
-    if (!changed) {
-      usage = without.usage
-      break
-    }
-  }
-  for (const [url, extraUsed] of included) {
-    const used = usageOf(usage, url)
-    for (const cp of extraUsed.chars) used.chars.add(cp)
-    for (const feature of extraUsed.features) used.features.add(feature)
-    for (const [tag, values] of extraUsed.axes) addAxisValues(used, tag, values)
-  }
+  addUsage(usage, included)
 
   const undrawn = reportUndrawn(
-    picks,
+    attributed.picks,
     extra,
     parseFaces(allFaces),
     (url) => files.get(url) ?? others.get(url),
@@ -217,6 +183,18 @@ export async function subset({
     if (result) results.push(result)
   }
   return results.sort((a, b) => a.summary.localeCompare(b.summary))
+}
+
+/** The emitted fonts whose sources have each file name. */
+function urlsByName(sources: Map<string, string[]>) {
+  const names = new Map<string, Set<string>>()
+  for (const [url, paths] of sources) {
+    for (const source of paths) {
+      const name = path.basename(source)
+      names.set(name, (names.get(name) ?? new Set()).add(url))
+    }
+  }
+  return names
 }
 
 /**
@@ -301,11 +279,11 @@ function parseFontProps(key: string) {
 
 /**
  * Attributes each character to the font file drawing it, with the features and axis values it is
- * drawn with. `picks`: per texts key, each character's font file.
+ * drawn with.
  */
 function attribute(texts: Texts, known: KnownFace[], files: Map<string, FontFile>) {
   const usage: Usage = new Map()
-  const picks = new Map<string, Map<number, string | undefined>>()
+  const picks: Picks = new Map()
   for (const [key, chars] of texts) {
     const fontProps = parseFontProps(key)
     const picked = new Map<number, string | undefined>()
@@ -341,6 +319,51 @@ function addDrawn(
     if (value === null) used.axes.set(tag, null)
     else used.axes.set(tag, (values ?? new Set()).add(clamp(value, axis.min, axis.max)))
   }
+}
+
+/**
+ * Drops the files only downloaded for characters they lack: without their faces, the browser
+ * falls back as before, unless they were the only faces of their style or weight covering a
+ * character, as it then turns to the family's others. Those are kept, with no characters.
+ * Returns the files dropped and the usage without them.
+ */
+function dropUndrawn(
+  texts: Texts,
+  known: KnownFace[],
+  files: Map<string, FontFile>,
+  { usage, picks }: { usage: Usage; picks: Picks },
+  droppable: (url: string) => boolean,
+) {
+  const dropped = new Set(
+    [...usage].filter(([url, used]) => !used.chars.size && droppable(url)).map(([url]) => url),
+  )
+  while (dropped.size) {
+    const without = attribute(
+      texts,
+      known.filter((face) => !dropped.has(face.url)),
+      files,
+    )
+    const moved = movedCharacters(picks, without.picks)
+    if (!moved.length) return { usage: without.usage, dropped }
+    for (const { families, cp } of moved) {
+      for (const face of known) {
+        if (families.includes(face.family) && covers(face, cp)) dropped.delete(face.url)
+      }
+    }
+  }
+  return { usage, dropped }
+}
+
+/** The characters drawn with another font file than before, and the font families of their text. */
+function movedCharacters(before: Picks, after: Picks) {
+  const moved: { families: string[]; cp: number }[] = []
+  for (const [key, chars] of after) {
+    const { families } = parseFontProps(key).props
+    for (const [cp, url] of chars) {
+      if (before.get(key)!.get(cp) !== url) moved.push({ families, cp })
+    }
+  }
+  return moved
 }
 
 /**
@@ -419,7 +442,7 @@ const unrendered = /^[\s\p{Default_Ignorable_Code_Point}]$/u
  * file can't be read count as having every character their unicode-range covers.
  */
 function reportUndrawn(
-  picks: Map<string, Map<number, string | undefined>>,
+  picks: Picks,
   extra: Extra,
   faces: KnownFace[],
   fileOf: (url: string) => FontFile | undefined,
@@ -471,6 +494,16 @@ function reportUndrawn(
 function usageOf(usage: Usage, url: string) {
   const used = usage.get(url) ?? { chars: new Set(), features: new Set(), axes: new Map() }
   return usage.set(url, used).get(url)!
+}
+
+/** Adds the characters, features and axis values of `added` to `usage`. */
+function addUsage(usage: Usage, added: Usage) {
+  for (const [url, { chars, features, axes }] of added) {
+    const used = usageOf(usage, url)
+    for (const cp of chars) used.chars.add(cp)
+    for (const feature of features) used.features.add(feature)
+    for (const [tag, values] of axes) addAxisValues(used, tag, values)
+  }
 }
 
 const covers = (face: KnownFace, cp: number) =>
