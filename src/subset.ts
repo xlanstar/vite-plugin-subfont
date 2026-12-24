@@ -547,12 +547,13 @@ async function writeSubset(
   const axes = Object.entries(variationAxes).map(([tag, v]) =>
     typeof v === 'number' ? `${tag} ${v}` : `${tag} ${v.min}–${v.max}`,
   )
+  const kept = [`${used.chars.size} chars`, ...axes].join(', ')
   return {
     sources,
     subset: file,
     drop: false,
     ranges,
-    summary: `  ${name}  ${kb(buffer.length)} → ${kb(output.length)}  (${[`${used.chars.size} chars`, ...axes].join(', ')})`,
+    summary: `  ${name}  ${kb(buffer.length)} → ${kb(output.length)}  (${kept})`,
   }
 }
 

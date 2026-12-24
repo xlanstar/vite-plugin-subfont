@@ -99,7 +99,9 @@ function toFace(properties: FontFaceProperty[], sheet: URL, base: URL): Face | u
       }
       case 'unicode-range':
         face.unicodeRange = property.value
-          .map(({ start, end }) => `U+${hex(start)}${start === end ? '' : `-${hex(end)}`}`)
+          .map(({ start, end }) =>
+            start === end ? `U+${hex(start)}` : `U+${hex(start)}-${hex(end)}`,
+          )
           .join(', ')
         break
       case 'source': {

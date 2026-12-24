@@ -79,8 +79,9 @@ export async function readIncludes(
     matches.push(files)
   }
   if (unmatched.length) {
+    const patterns = unmatched.map((pattern) => `"${pattern}"`).join(', ')
     throw new Error(
-      `vite-plugin-subfont: no file matches ${unmatched.map((pattern) => `"${pattern}"`).join(', ')} of \`include\` (from ${root})`,
+      `vite-plugin-subfont: no file matches ${patterns} of \`include\` (from ${root})`,
     )
   }
   const texts: IncludedText[] = []

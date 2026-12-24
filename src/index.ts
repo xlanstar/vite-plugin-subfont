@@ -204,8 +204,9 @@ function checkFamilies(texts: IncludedText[], faces: Face[]) {
     (family) => !known.has(family.toLowerCase()),
   )
   if (missing.length) {
+    const families = missing.map((family) => `"${family}"`).join(', ')
     throw new Error(
-      `vite-plugin-subfont: no @font-face rule has the font-family ${missing.map((family) => `"${family}"`).join(', ')} of \`include\``,
+      `vite-plugin-subfont: no @font-face rule has the font-family ${families} of \`include\``,
     )
   }
 }
@@ -343,7 +344,7 @@ function fallbackRule(rule: string, chars: [number, number][]) {
   if (!ranges.length) return ''
   const hex = (n: number) => n.toString(16).toUpperCase()
   const range = merge(ranges)
-    .map(([from, to]) => `U+${hex(from)}${from === to ? '' : `-${hex(to)}`}`)
+    .map(([from, to]) => (from === to ? `U+${hex(from)}` : `U+${hex(from)}-${hex(to)}`))
     .join(',')
   return declared
     ? rule.replace(declared[0], `unicode-range:${range}`)
