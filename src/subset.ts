@@ -277,7 +277,7 @@ function parseFontProps(key: string) {
     featureSettings,
   ] = JSON.parse(key) as FontProps
   const props = {
-    families: family.split(/,\s*/).map((name) => name.replace(/^["']|["']$/g, '')),
+    families: family.split(/,\s*/).map((name) => name.replace(/(?:^["'])|(?:["']$)/g, '')),
     weight: Number(weight),
     italic: style !== 'normal',
   }

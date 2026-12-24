@@ -244,7 +244,7 @@ function collectText(): [string, string][] {
 
 function collectFaces(): Face[] {
   const faces: Face[] = []
-  const unquote = (value: string) => value.replace(/^["']|["']$/g, '')
+  const unquote = (value: string) => value.replace(/(?:^["'])|(?:["']$)/g, '')
   const walk = (rules: CSSRuleList, base: string) => {
     for (const rule of rules) {
       if (rule instanceof CSSFontFaceRule) {
