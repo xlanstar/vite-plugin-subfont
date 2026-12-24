@@ -307,32 +307,40 @@ function attribute(texts: Texts, known: KnownFace[], files: Map<string, FontFile
   const usage: Usage = new Map()
   const picks = new Map<string, Map<number, string | undefined>>()
   for (const [key, chars] of texts) {
-    const { props, features, axisValue } = parseFontProps(key)
+    const fontProps = parseFontProps(key)
     const picked = new Map<number, string | undefined>()
     picks.set(key, picked)
     for (const char of chars) {
       const cp = char.codePointAt(0)!
       if (cp < 0x20) continue
-      const { face, missed } = pick(known, files, props, cp)
+      const { face, missed } = pick(known, files, fontProps.props, cp)
       picked.set(cp, face?.url)
       // Downloaded for this character but without it: dropped, unless they draw another.
       for (const { url } of missed) usageOf(usage, url)
-      if (!face) continue
-      const { font } = files.get(face.url)!
-      const used = usageOf(usage, face.url)
-      used.chars.add(cp)
-      for (const feature of features) used.features.add(feature)
-      if (cp === 0x2044) for (const feature of fractionFeatures) used.features.add(feature)
-      for (const [tag, axis] of Object.entries(font.axes)) {
-        const values = used.axes.get(tag)
-        const value = axisValue(tag, face, axis.default)
-        if (values === null) continue
-        if (value === null) used.axes.set(tag, null)
-        else used.axes.set(tag, (values ?? new Set()).add(clamp(value, axis.min, axis.max)))
-      }
+      if (face) addDrawn(usageOf(usage, face.url), cp, face, files.get(face.url)!.font, fontProps)
     }
   }
   return { usage, picks }
+}
+
+/** Adds a character to its font file's usage, with the features and axis values it is drawn with. */
+function addDrawn(
+  used: FileUsage,
+  cp: number,
+  face: KnownFace,
+  font: Font,
+  { features, axisValue }: ReturnType<typeof parseFontProps>,
+) {
+  used.chars.add(cp)
+  for (const feature of features) used.features.add(feature)
+  if (cp === 0x2044) for (const feature of fractionFeatures) used.features.add(feature)
+  for (const [tag, axis] of Object.entries(font.axes)) {
+    const values = used.axes.get(tag)
+    const value = axisValue(tag, face, axis.default)
+    if (values === null) continue
+    if (value === null) used.axes.set(tag, null)
+    else used.axes.set(tag, (values ?? new Set()).add(clamp(value, axis.min, axis.max)))
+  }
 }
 
 /**
