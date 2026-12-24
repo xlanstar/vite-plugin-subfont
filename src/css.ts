@@ -63,7 +63,7 @@ function loadLightningCSS(root: string): LightningCSS {
   for (const from of [import.meta.url, path.join(root, 'package.json')]) {
     try {
       const require = createRequire(from)
-      return createRequire(require.resolve('vite'))('lightningcss') as LightningCSS
+      return createRequire(require.resolve('vite'))('lightningcss')
     } catch (error) {
       errors.push(error)
     }
