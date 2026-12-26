@@ -190,18 +190,12 @@ function collectText(): [string, string][] {
     const chars = texts.get(key) ?? texts.set(key, new Set()).get(key)!
     for (const char of text) chars.add(char)
   }
-  // CSS `content`: its strings, with escapes, and attr() values.
-  const content = (value: string, el: Element) =>
-    [...value.matchAll(/"((?:[^"\\]|\\.)*)"|attr\(\s*([\w-]+)\s*\)/g)]
-      .map(([, string, attr]) =>
-        attr
-          ? (el.getAttribute(attr) ?? '')
-          : string
-              .replace(/\\([\da-f]{1,6})\s?/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
-              .replace(/\\(.)/g, '$1'),
-      )
-      .join('')
-  // List markers without `content`: bullets, a "string", or a counter's digits or letters.
+  const language = (el: Element) => el.closest('[lang]')?.getAttribute('lang')?.toLowerCase() ?? ''
+  const unescape = (string: string) =>
+    string
+      .replace(/\\([\da-f]{1,6})\s?/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+      .replace(/\\(.)/g, '$1')
+  // Counter styles: a bullet, or the digits or letters of any number.
   const bullets: Record<string, string> = {
     disc: '•',
     circle: '◦',
@@ -209,13 +203,50 @@ function collectText(): [string, string][] {
     'disclosure-open': '▾',
     'disclosure-closed': '▸',
   }
-  const marker = (type: string, el: Element) => {
+  const counter = (type: string) => {
     if (type === 'none') return ''
-    if (type in bullets) return `${bullets[type]} `
+    if (type in bullets) return bullets[type]
+    if (type.includes('roman')) return 'ivxlcdmIVXLCDM'
+    if (/alpha|latin/.test(type)) return 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
+    if (type.includes('greek')) return 'αβγδεζηθικλμνξοπρστυφχψω'
+    return '0123456789'
+  }
+  // The quotes Chromium draws under `quotes: auto`, by language.
+  const autoQuotes: [RegExp, string][] = [
+    [/^(fr|fa)\b/, '«»‹›'],
+    [/^(de|cs|sk|hr|sl|et)\b/, '„“‚‘'],
+    [/^(pl|ro|hu)\b/, '„”«»'],
+    [/^(ru|uk)\b/, '«»„“'],
+    [/^(bg|lt)\b/, '„“'],
+    [/^sr\b/, '„”’'],
+    [/^(it|el|ca|pt-pt)\b/, '«»“”'],
+    [/^(nb|no)\b/, '«»‘’'],
+    [/^(ja|zh-hant)\b/, '「」『』'],
+  ]
+  const quotes = (value: string, el: Element) => {
+    if (value !== 'auto') return content(value, el)
+    const lang = language(el)
+    return autoQuotes.find(([languages]) => languages.test(lang))?.[1] ?? '“”‘’'
+  }
+  // CSS `content`: its strings, attr() values, counters and quotes.
+  const content = (value: string, el: Element, quotesValue = 'none'): string =>
+    [
+      ...value.matchAll(
+        /"((?:[^"\\]|\\.)*)"|attr\(\s*([\w-]+)\s*\)|counters?\(\s*[^\s,)]+\s*(?:,\s*"((?:[^"\\]|\\.)*)"\s*)?(?:,\s*([\w-]+)\s*)?\)|(?:open|close)-quote/g,
+      ),
+    ]
+      .map(([token, string, attr, separator = '', type = 'decimal']) => {
+        if (string !== undefined) return unescape(string)
+        if (attr) return el.getAttribute(attr) ?? ''
+        if (token.startsWith('counter')) return unescape(separator) + counter(type)
+        return quotes(quotesValue, el)
+      })
+      .join('')
+  // List markers without `content`: a counter style, or a "string".
+  const marker = (type: string, el: Element) => {
     if (type.startsWith('"')) return content(type, el)
-    if (type.includes('roman')) return 'ivxlcdmIVXLCDM. '
-    if (/alpha|latin/.test(type)) return 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ. '
-    return '0123456789. '
+    const suffix = type in bullets ? ' ' : '. '
+    return type === 'none' ? '' : counter(type) + suffix
   }
 
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
@@ -227,7 +258,7 @@ function collectText(): [string, string][] {
     if (!el.checkVisibility()) continue
     for (const pseudo of ['::before', '::after']) {
       const style = getComputedStyle(el, pseudo)
-      add(style, content(style.content, el))
+      add(style, content(style.content, el, style.quotes))
     }
     if (getComputedStyle(el).display.includes('list-item')) {
       const style = getComputedStyle(el, '::marker')

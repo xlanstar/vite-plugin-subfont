@@ -139,12 +139,35 @@ describe('scan', () => {
     expect(await drawn('<a data-label="yz"></a><b></b>', css)).toBe(sortedChars('x“"yz→'))
   })
 
+  test('keeps the characters of counters', async () => {
+    const css = (value: string) => `p::before{content:${value}}`
+    const digits = '0123456789'
+    expect(await drawn('<p></p>', css('"§" counter(a) ")"'))).toBe(sortedChars(`§)${digits}`))
+    expect(await drawn('<p></p>', css('counters(a, "-")'))).toBe(sortedChars(`-${digits}`))
+    expect(await drawn('<p></p>', css('counters(a, "/", upper-roman)'))).toBe(
+      sortedChars('/ivxlcdmIVXLCDM'),
+    )
+    // Inside a string, it is text.
+    expect(await drawn('<p></p>', css('"counter(a)"'))).toBe(sortedChars('counter(a)'))
+  })
+
+  test('keeps the quotes of the language, or those of `quotes`', async () => {
+    const quotes = (lang: string, css = '') => drawn(`<div lang="${lang}"><q></q></div>`, css)
+    expect(await quotes('en')).toBe(sortedChars('“”‘’'))
+    expect(await quotes('de-CH')).toBe(sortedChars('„“‚‘'))
+    expect(await quotes('fr')).toBe(sortedChars('«»‹›'))
+    expect(await quotes('zh-Hant')).toBe(sortedChars('「」『』'))
+    expect(await quotes('en', 'q{quotes:"<" ">"}')).toBe('<>')
+    expect(await quotes('en', 'q{quotes:none}')).toBe('')
+  })
+
   test.for([
     ['disc', '•'],
     ['decimal', '0123456789.'],
     ['none', ''],
     ['"–"', '–'],
     ['upper-roman', 'ivxlcdmIVXLCDM.'],
+    ['lower-greek', 'αβγδεζηθικλμνξοπρστυφχψω.'],
     ['lower-alpha', 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.'],
   ])('keeps the characters of %s markers', async ([type, expected]) => {
     expect(await drawn('<ul><li></li></ul>', `li{list-style-type:${type}}`)).toBe(
