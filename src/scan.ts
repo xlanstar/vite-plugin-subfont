@@ -187,6 +187,8 @@ function collectText(): [string, string][] {
     const transform = style.textTransform
     if (transform === 'uppercase' || transform === 'capitalize') text += upperCase(text, el)
     if (transform === 'lowercase') text += lowerCase(text, el)
+    // Drawn as smaller capitals when the font has no small ones.
+    if (/caps|unicase/.test(style.fontVariantCaps)) text += upperCase(text, el)
     const key = JSON.stringify([
       style.fontFamily,
       style.fontWeight,

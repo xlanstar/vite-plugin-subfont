@@ -133,6 +133,11 @@ describe('scan', () => {
     expect(result).toBe(sortedChars('aßASS' + 'Bb' + 'dD'))
   })
 
+  test('adds the capitals small caps are drawn with when the font has none', async () => {
+    expect(await drawn('<p>ab</p>', 'p{font-variant:small-caps}')).toBe('ABab')
+    expect(await drawn('<p>ab</p>', 'p{font-variant-caps:all-petite-caps}')).toBe('ABab')
+  })
+
   test("changes the case like the text's language", async () => {
     const css = '.u{text-transform:uppercase}.l{text-transform:lowercase}'
     expect(await drawn('<p class="u" lang="tr">i</p>', css)).toBe(sortedChars('iİ'))
