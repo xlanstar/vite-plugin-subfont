@@ -129,13 +129,23 @@ export async function resolveFile(outDir: string, pathname: string): Promise<str
   }
 }
 
-/** Every HTML file, as a URL path relative to the base: `a/index.html` → `a`, `a.html` → `a`. */
+/**
+ * Every HTML file, as an encoded URL path relative to the base: `a/index.html` → `a`, `a.html` →
+ * `a`, or `a.html` when both are there.
+ */
 async function pages(outDir: string) {
-  const files = await fs.readdir(outDir, { recursive: true })
-  return files
-    .map((file) => file.split(path.sep).join('/'))
+  const files = new Set(
+    (await fs.readdir(outDir, { recursive: true })).map((file) => file.split(path.sep).join('/')),
+  )
+  return [...files]
     .filter((file) => file.endsWith('.html'))
-    .map((file) => file.replace(/(^|\/)index\.html$/, '').replace(/\.html$/, ''))
+    .map((file) => {
+      const folder = file.replace(/(^|\/)index\.html$/, '')
+      if (folder !== file) return folder
+      const name = file.replace(/\.html$/, '')
+      return files.has(`${name}/index.html`) ? file : name
+    })
+    .map((file) => file.split('/').map(encodeURIComponent).join('/'))
 }
 
 /** Waits for layout, resize observers and the frame they schedule. */

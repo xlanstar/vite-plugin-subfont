@@ -216,4 +216,17 @@ describe('scan', () => {
   test('goes on when a page requests a URL that is not well encoded', async () => {
     expect(await drawn('a<img src="/100%.png">')).toBe('a')
   })
+
+  test('scans the pages whose names need encoding, or are also a folder', async () => {
+    const css = 'body{font-family:F}'
+    const result = await scanFiles({
+      'tags/c#/index.html': html('a', css),
+      'what?.html': html('b', css),
+      '100%.html': html('c', css),
+      '關於 我們.html': html('d', css),
+      'blog.html': html('e', css),
+      'blog/index.html': html('f', css),
+    })
+    expect(textIn(result, 'F')).toBe('abcdef')
+  })
 })
