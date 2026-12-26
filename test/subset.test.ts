@@ -447,6 +447,26 @@ describe('subset, reporting the characters no font has', () => {
     expect(warnings).toEqual([expect.stringMatching(/\n {2}F: a$/)])
   })
 
+  test('leaves out the files that are not fonts it reads', async () => {
+    const outDir = await folder({ 'fonts/public.eot': 'not a font', 'empty.woff2': '' })
+    const { results, warnings } = await run({
+      fonts: { 'broken.woff2': Buffer.from('wOF2 broken'), 'a.woff2': latin },
+      outDir,
+      faces: [
+        face('a.woff2'),
+        face('fonts/public.eot', { family: 'Public' }),
+        face('empty.woff2', { family: 'Empty' }),
+        face('broken.woff2', { family: 'Broken' }),
+      ],
+      texts: [
+        [{}, 'a'],
+        [{ family: 'Public, Empty, Broken' }, 'b'],
+      ],
+    })
+    expect(results.map((result) => path.basename(result.subset))).toEqual(['a.woff2'])
+    expect(warnings).toEqual([])
+  })
+
   test('lists at most 100', async () => {
     const chars = new Set(Array.from({ length: 105 }, (_, i) => 0x4e00 + i))
     const { infos, warnings } = await run({

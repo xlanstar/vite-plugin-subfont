@@ -206,7 +206,8 @@ function urlsByName(sources: Map<string, string[]>) {
 
 /**
  * Reads the font files of the faces `pathOf` finds concurrently, keyed by URL in the order the
- * faces name them. Files that can't be read are left out.
+ * faces name them. Files that can't be read, or aren't fonts HarfBuzz reads (like .eot), are left
+ * out.
  */
 async function loadFonts(faces: Face[], pathOf: (url: string) => string | undefined) {
   const { convert } = await import('fontverter')
@@ -216,7 +217,9 @@ async function loadFonts(faces: Face[], pathOf: (url: string) => string | undefi
       const file = pathOf(url)
       const buffer = file && (await fs.readFile(file).catch(() => undefined))
       if (!buffer) return []
-      const face = new hb.Face(new hb.Blob(await convert(buffer, 'sfnt')))
+      const sfnt = await convert(buffer, 'sfnt').catch(() => undefined)
+      if (!sfnt) return []
+      const face = new hb.Face(new hb.Blob(sfnt))
       const font: Font = { unicodes: new Set(face.collectUnicodes()), axes: face.getAxisInfos() }
       return [[url, { buffer, font }] as const]
     }),
