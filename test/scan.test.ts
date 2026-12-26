@@ -104,6 +104,11 @@ describe('scan', () => {
     expect(await drawn(body, css)).toBe('abcd')
   })
 
+  test('scans above the widest media query, on screens wider than 1920px', async () => {
+    const css = 'i{display:none}@media (max-width:2000px){b{display:none}i{display:inline}}'
+    expect(await drawn('<i>a</i><b>b</b>', css)).toBe('ab')
+  })
+
   test('adds the letters text-transform draws', async () => {
     const css =
       '.u{text-transform:uppercase}.l{text-transform:lowercase}.c{text-transform:capitalize}'

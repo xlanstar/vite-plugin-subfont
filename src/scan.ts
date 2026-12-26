@@ -305,5 +305,8 @@ function breakpoints() {
       // From another origin, see collectFaces.
     }
   }
+  // Above the widest too, when it is wider than the wide screen.
+  const widest = Math.max(...widths)
+  if (widest > 1920) widths.add(widest + 1)
   return [...widths].sort((a, b) => a - b)
 }
