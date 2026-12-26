@@ -75,7 +75,7 @@ function loadLightningCSS(root: string): LightningCSS {
 }
 
 function toFace(properties: FontFaceProperty[], sheet: URL, base: URL): Face | undefined {
-  const face: Face = { family: '', style: 'normal', weight: '400', unicodeRange: '', url: '' }
+  const face: Face = { family: '', style: 'normal', weight: 'auto', unicodeRange: '', url: '' }
   // The last declaration of a descriptor wins.
   for (const property of properties) {
     switch (property.type) {

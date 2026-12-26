@@ -22,6 +22,7 @@ export type FontProps = [
 export interface Face {
   family: string
   style: string
+  /** One or two values; `auto` when the rule has none. */
   weight: string
   unicodeRange: string
   /**
@@ -255,7 +256,7 @@ function collectFaces(): Face[] {
         faces.push({
           family: unquote(get('font-family')),
           style: get('font-style') || 'normal',
-          weight: get('font-weight') || '400',
+          weight: get('font-weight') || 'auto',
           unicodeRange: get('unicode-range'),
           // Inlined fonts are only told apart from the others.
           url: protocol === 'data:' ? 'data:' : origin + pathname,

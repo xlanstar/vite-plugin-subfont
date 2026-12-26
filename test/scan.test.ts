@@ -194,5 +194,10 @@ describe('scan', () => {
       weight: '200 700',
       unicodeRange: 'U+41-5A',
     })
+    expect(faces.find((face) => face.family === 'Remote')).toMatchObject({
+      style: 'normal',
+      weight: 'auto',
+      unicodeRange: '',
+    })
   })
 })

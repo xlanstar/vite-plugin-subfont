@@ -60,6 +60,8 @@ describe('parseCSS', () => {
     ['bold', '700'],
     ['350', '350'],
     ['normal bold', '400 700'],
+    // Not a value of Lightning CSS's: like no font-weight.
+    ['auto', 'auto'],
   ])('reads the font-weight "%s" as %s', async ([weight, expected]) => {
     const { faces } = await parse({ 'a.css': face(`font-weight:${weight}`) })
     expect(faces.map((face) => face.weight)).toEqual([expected])

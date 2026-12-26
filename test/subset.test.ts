@@ -151,6 +151,25 @@ describe('subset, attributing text to faces', () => {
     expect(kept).toEqual({ 'light.woff2': 'a', 'bold.woff2': 'b' })
   })
 
+  test('matches weights given as keywords, in any order or not given', async () => {
+    const kept = async (...weights: [string, string]) =>
+      (
+        await run({
+          fonts: { 'a.woff2': latin, 'b.woff2': serifOpsz },
+          faces: [face('a.woff2', { weight: weights[0] }), face('b.woff2', { weight: weights[1] })],
+          texts: [
+            [{ weight: '400' }, 'r'],
+            [{ weight: '700' }, 'b'],
+          ],
+        })
+      ).kept
+    expect(await kept('normal', 'bold')).toEqual({ 'a.woff2': 'r', 'b.woff2': 'b' })
+    expect(await kept('bold', 'normal')).toEqual({ 'a.woff2': 'b', 'b.woff2': 'r' })
+    expect(await kept('500 100', '900 600')).toEqual({ 'a.woff2': 'r', 'b.woff2': 'b' })
+    // Matched as 400.
+    expect(await kept('bold', 'auto')).toEqual({ 'a.woff2': 'b', 'b.woff2': 'r' })
+  })
+
   test('looks for the nearest weight like browsers', async () => {
     // One font per weight, whichever order the rules are in.
     const weights = ['400', '700']
@@ -250,6 +269,22 @@ describe('subset, narrowing the axes', () => {
         },
       ),
     ).toEqual({ wght: [400, 600], opsz: [8, 60] })
+  })
+
+  test('to every weight drawn when the rule has no font-weight', async () => {
+    const texts = [{ weight: '300' }, { weight: '700' }]
+    expect(await axesFor(texts, { weight: 'auto' })).toMatchObject({ wght: [300, 700] })
+    // At 400 only, the browser makes the text bold itself.
+    expect((await axesFor(texts, { weight: 'normal' })).wght).toBeUndefined()
+    const { axes } = await run({
+      fonts,
+      extra: {
+        texts: [{ chars: new Set([0x61]), weight: [600, 700] }],
+        faces: [face('a.woff2', { weight: 'auto' })],
+        features: [],
+      },
+    })
+    expect(axes['a.woff2']).toMatchObject({ wght: [600, 700] })
   })
 
   test('with font-variation-settings first', async () => {

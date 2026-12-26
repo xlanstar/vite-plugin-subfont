@@ -102,10 +102,14 @@ interface FontFile {
   font: Font
 }
 
+type Range = readonly [min: number, max: number]
 /** A face with its family in lower case, and its unicode-range and weight range parsed. */
 interface KnownFace extends Omit<Face, 'weight'> {
   ranges: number[][]
-  weight: readonly [number, number]
+  /** The weights it is matched at. */
+  weight: Range
+  /** What browsers clamp the values of its axes to: without a `font-weight`, nothing. */
+  axisRanges: { wght: Range }
 }
 
 /** Per font file: characters, features, and the values each axis is drawn at (null: keep the axis). */
@@ -226,14 +230,24 @@ function parseFaces(faces: Face[]): KnownFace[] {
         ])
       : [[0, 0x10ffff]]
   return faces.map((face) => {
-    const [min, max = min] = face.weight.split(' ').map(Number)
+    const weight = descriptorRange(face.weight, { normal: 400, bold: 700 })
     return {
       ...face,
       family: face.family.toLowerCase(),
       ranges: ranges(face),
-      weight: [min, max] as const,
+      weight: weight ?? [400, 400],
+      axisRanges: { wght: weight ?? [-Infinity, Infinity] },
     }
   })
+}
+
+/** The range of a descriptor of one or two values, in any order; undefined for `auto`, the default. */
+function descriptorRange(value: string, keywords: Record<string, number>): Range | undefined {
+  const values = value
+    .toLowerCase()
+    .split(/\s+/)
+    .map((part) => keywords[part] ?? parseFloat(part))
+  return values.some(Number.isNaN) ? undefined : [Math.min(...values), Math.max(...values)]
 }
 
 /** The features `font-variant` values and `font-feature-settings` turn on. */
@@ -280,7 +294,7 @@ function parseFontProps(key: string) {
   /** The value the browser sets an axis to, or null for ital, slnt and custom axes. */
   const axisValue = (tag: string, face: KnownFace, axisDefault: number) => {
     if (tag in settings) return settings[tag]
-    if (tag === 'wght') return clamp(props.weight, ...face.weight)
+    if (tag === 'wght') return clamp(props.weight, ...face.axisRanges.wght)
     if (tag === 'wdth') return parseFloat(stretch)
     if (tag === 'opsz') return opticalSizing === 'auto' ? parseFloat(size) : axisDefault
     return null
@@ -401,7 +415,9 @@ function include({ texts, features }: Extra, faces: KnownFace[], files: Map<stri
         const values =
           tag === 'wght' && weight
             ? new Set(
-                weight.map((value) => clamp(clamp(value, ...face.weight), axis.min, axis.max)),
+                weight.map((value) =>
+                  clamp(clamp(value, ...face.axisRanges.wght), axis.min, axis.max),
+                ),
               )
             : null
         addAxisValues(used, tag, values)
@@ -547,7 +563,7 @@ function nearest(faces: KnownFace[], distance: (face: KnownFace) => number) {
  * up to 500, then the lighter ones, then the bolder; lighter weights look for the lighter ones
  * first, and bolder weights for the bolder.
  */
-function weightDistance([min, max]: readonly [number, number], weight: number) {
+function weightDistance([min, max]: Range, weight: number) {
   // Farther than any weight of the directions looked in before.
   const later = 1000
   if (min <= weight && weight <= max) return 0
