@@ -1,0 +1,198 @@
+import path from 'node:path'
+import { describe, expect, test } from 'vitest'
+import { type FontProps, resolveFile, scan } from '../dist/scan.js'
+import { folder, sortedChars } from './helpers.js'
+
+// Scans small builds, written to temporary folders.
+
+const html = (body: string, css = '') =>
+  `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>${css}</style></head><body>${body}</body></html>`
+
+const scanFiles = async (
+  files: Record<string, string>,
+  { base = '/', click }: { base?: string; click?: string } = {},
+) => scan(await folder(files), base, click)
+
+type Scan = Awaited<ReturnType<typeof scan>>
+/** The characters drawn in a font-family, sorted, without spaces. */
+const textIn = ({ texts }: Scan, family: string) =>
+  sortedChars(
+    [...texts]
+      .filter(([key]) => (JSON.parse(key) as FontProps)[0] === family)
+      .flatMap(([, chars]) => [...chars])
+      .join('')
+      .replace(/\s/g, ''),
+  )
+/** The characters drawn in F by a page, sorted, without spaces. */
+const drawn = async (body: string, css = '', click?: string) =>
+  textIn(await scanFiles({ 'index.html': html(body, `body{font-family:F}${css}`) }, { click }), 'F')
+
+describe('resolveFile', () => {
+  test('answers a path like a static file server', async () => {
+    const dir = await folder({
+      'index.html': '',
+      'about.html': '',
+      'blog/index.html': '',
+      'assets/a.css': '',
+    })
+    const resolved = async (pathname: string) => {
+      const file = await resolveFile(dir, pathname)
+      return file && path.relative(dir, file).split(path.sep).join('/')
+    }
+    expect(await resolved('')).toBe('index.html')
+    expect(await resolved('about')).toBe('about.html')
+    expect(await resolved('blog')).toBe('blog/index.html')
+    expect(await resolved('blog/')).toBe('blog/index.html')
+    expect(await resolved('assets/a.css')).toBe('assets/a.css')
+    expect(await resolved('assets')).toBeUndefined()
+    expect(await resolved('missing')).toBeUndefined()
+  })
+
+  test('answers nothing outside of the folder', async () => {
+    const dir = await folder({ 'dist/index.html': '', 'secret.html': '', 'dist-other/a.html': '' })
+    expect(await resolveFile(path.join(dir, 'dist'), '../secret.html')).toBeUndefined()
+    expect(await resolveFile(path.join(dir, 'dist'), '../dist-other/a.html')).toBeUndefined()
+  })
+})
+
+describe('scan', () => {
+  test('records the font properties of the text', async () => {
+    const { texts } = await scanFiles({
+      'index.html': html(
+        '<p>ab</p>',
+        'p{font:italic 700 20px "My Font",serif;font-stretch:75%;font-optical-sizing:none;' +
+          'font-variation-settings:"wght" 650;font-variant-numeric:tabular-nums;font-feature-settings:"ss01"}',
+      ),
+    })
+    const props = [
+      ...['"My Font", serif', '700', 'italic', '20px', '75%', 'none'],
+      ...['"wght" 650', 'tabular-nums', '"ss01"'],
+    ]
+    expect(texts.get(JSON.stringify(props))).toEqual(new Set('ab'))
+  })
+
+  test('leaves out the text that is not displayed', async () => {
+    expect(await drawn('<p>a</p><p hidden>b</p><script>"c"</script><template>d</template>')).toBe(
+      'a',
+    )
+  })
+
+  test('scans every page, under the base', async () => {
+    const css = 'body{font-family:F}'
+    const result = await scanFiles(
+      {
+        'index.html': `<link rel="stylesheet" href="/docs/a.css">${html('a')}`,
+        'about.html': html('b', css),
+        'blog/index.html': html('c', css),
+        'blog/post.html': html('d', css),
+        'a.css': css,
+      },
+      { base: '/docs/' },
+    )
+    expect(textIn(result, 'F')).toBe('abcd')
+  })
+
+  test('scans both sides of each width media query', async () => {
+    const css =
+      'i{display:none}' +
+      // One pixel wide each, but the last: only drawn at the breakpoints themselves.
+      '@media (width: 599px){.a{display:inline}}' +
+      '@media (width: 600px){.b{display:inline}}' +
+      '@supports (color:red){@media (min-width:50em) and (max-width:50em){.c{display:inline}}}' +
+      '@media (min-width: 1000px){.d{display:inline}}'
+    const body = '<i class="a">a</i><i class="b">b</i><i class="c">c</i><i class="d">d</i>'
+    expect(await drawn(body, css)).toBe('abcd')
+  })
+
+  test('adds the letters text-transform draws', async () => {
+    const css =
+      '.u{text-transform:uppercase}.l{text-transform:lowercase}.c{text-transform:capitalize}'
+    const result = await drawn('<p class="u">aß</p><p class="l">B</p><p class="c">d</p>', css)
+    expect(result).toBe(sortedChars('aßASS' + 'Bb' + 'dD'))
+  })
+
+  test('reads the content of ::before and ::after', async () => {
+    const css =
+      'a::before{content:"x\\201C\\"" attr(data-label)}a::after{content:"→"}b::before{content:none}'
+    expect(await drawn('<a data-label="yz"></a><b></b>', css)).toBe(sortedChars('x“"yz→'))
+  })
+
+  test.for([
+    ['disc', '•'],
+    ['decimal', '0123456789.'],
+    ['none', ''],
+    ['"–"', '–'],
+    ['upper-roman', 'ivxlcdmIVXLCDM.'],
+    ['lower-alpha', 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.'],
+  ])('keeps the characters of %s markers', async ([type, expected]) => {
+    expect(await drawn('<ul><li></li></ul>', `li{list-style-type:${type}}`)).toBe(
+      sortedChars(expected),
+    )
+  })
+
+  test('reads the content of ::marker', async () => {
+    expect(await drawn('<ul><li></li></ul>', 'li::marker{content:"§"}')).toBe('§')
+  })
+
+  test('reads the values and placeholders of fields', async () => {
+    const css = 'input,textarea{font-family:F}input::placeholder{font-family:P}'
+    const result = await scanFiles({
+      'index.html': html('<input value="a"><input placeholder="b"><textarea>c</textarea>', css),
+    })
+    expect(textIn(result, 'F')).toBe('ac')
+    expect(textIn(result, 'P')).toBe('b')
+  })
+
+  test('records the text drawn on canvases, with its font', async () => {
+    const script =
+      'const c=document.createElement("canvas").getContext("2d");' +
+      'c.font="italic 700 20px F";c.fillText("a",0,0);c.strokeText(12,0,0)'
+    const { texts } = await scanFiles({ 'index.html': html(`<script>${script}</script>`) })
+    const [key, chars] = [...texts].find(([key]) => (JSON.parse(key) as FontProps)[0] === 'F')!
+    expect(JSON.parse(key).slice(0, 4)).toEqual(['F', '700', 'italic', '20px'])
+    expect(chars).toEqual(new Set('a12'))
+  })
+
+  test('clicks the elements one at a time, and records each state', async () => {
+    const body =
+      '<p id="p">a</p><button>b</button><button>c</button><button>d</button>' +
+      '<script>for (const b of document.querySelectorAll("button")) ' +
+      'b.onclick = () => { p.textContent = b.textContent.toUpperCase() }</script>'
+    expect(await drawn(body, '', 'button')).toBe('BCDa')
+    expect(await drawn(body)).toBe('a')
+  })
+
+  test('sees the end state of animations under reduced motion', async () => {
+    const css =
+      'i{display:none}@media (prefers-reduced-motion:reduce){i{display:inline}b{display:none}}'
+    expect(await drawn('<i>a</i><b>b</b>', css)).toBe('a')
+  })
+
+  test('lists the @font-face rules, nested ones included, relative to the base', async () => {
+    const { faces } = await scanFiles(
+      {
+        'index.html': `<link rel="stylesheet" href="/docs/assets/a.css">${html(
+          '',
+          '@font-face{font-family:Inlined;src:url(data:font/woff2;base64,AAAA)}' +
+            '@font-face{font-family:Local;src:local("Arial")}',
+        )}`,
+        'assets/a.css':
+          '@media screen{@font-face{font-family:"My Font";font-style:italic;font-weight:200 700;' +
+          'src:local("x"),url("./a%20b.woff2?v=1") format("woff2"),url(c.ttf);unicode-range:U+41-5A}}' +
+          '@font-face{font-family:Remote;src:url(https://fonts.test/a.woff2)}',
+      },
+      { base: '/docs/' },
+    )
+    const urls = Object.fromEntries(faces.map((face) => [face.family, face.url]))
+    expect(urls).toEqual({
+      'My Font': 'assets/a b.woff2',
+      Remote: 'https://fonts.test/a.woff2',
+      Inlined: 'data:',
+    })
+    expect(faces.find((face) => face.family === 'My Font')).toMatchObject({
+      style: 'italic',
+      weight: '200 700',
+      unicodeRange: 'U+41-5A',
+    })
+  })
+})
