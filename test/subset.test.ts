@@ -1,0 +1,358 @@
+import fs from 'node:fs/promises'
+import path from 'node:path'
+import { describe, expect, test } from 'vitest'
+import type { Face } from '../dist/scan.js'
+import { type SubsetOptions, featureTags, subset } from '../dist/subset.js'
+import { axesOf, charsOf, folder, fontFile, fontProps, openFont } from './helpers.js'
+
+// Subsets fonts for faces and texts given as the scan would.
+
+const latin = 'inter-latin-wght-normal'
+const cyrillic = 'inter-cyrillic-wght-normal'
+const serifOpsz = 'source-serif-4-latin-opsz-normal'
+
+const face = (url: string, descriptors: Partial<Face> = {}): Face => ({
+  family: 'F',
+  style: 'normal',
+  weight: '100 900',
+  unicodeRange: '',
+  url,
+  ...descriptors,
+})
+
+type Props = NonNullable<Parameters<typeof fontProps>[0]>
+
+/**
+ * Subsets `fonts`, the font (or its name in devDependencies) each URL of the faces has, for the `texts` drawn
+ * with some font properties. Returns the characters and axes each URL keeps, the messages, and
+ * the results.
+ */
+async function run({
+  fonts,
+  texts = [],
+  ...options
+}: {
+  fonts: Record<string, string | Buffer>
+  texts?: [Props, string][]
+} & Partial<Omit<SubsetOptions, 'texts'>>) {
+  const root = await folder({ 'out/.keep': '', 'subsets/.keep': '' })
+  const sources = new Map<string, string[]>()
+  for (const [url, font] of Object.entries(fonts)) {
+    const source = path.join(root, 'src', url)
+    await fs.mkdir(path.dirname(source), { recursive: true })
+    await fs.writeFile(source, typeof font === 'string' ? await fs.readFile(fontFile(font)) : font)
+    sources.set(url, [source])
+  }
+  const warnings: string[] = []
+  const infos: string[] = []
+  const results = await subset({
+    faces: [],
+    texts: new Map(texts.map(([props, text]) => [fontProps(props), new Set(text)])),
+    extra: { texts: [], faces: [], features: [] },
+    sources,
+    outDir: path.join(root, 'out'),
+    dir: path.join(root, 'subsets'),
+    fallback: false,
+    warn: (message) => warnings.push(message),
+    info: (message) => infos.push(message),
+    ...options,
+  })
+  const kept: Record<string, string> = {}
+  const axes: Record<string, Record<string, number[]>> = {}
+  const features: Record<string, string[]> = {}
+  for (const result of results) {
+    const url = path.relative(path.join(root, 'src'), result.sources[0]).split(path.sep).join('/')
+    const font = await openFont(await fs.readFile(result.subset))
+    kept[url] = result.drop ? '(dropped)' : charsOf(font)
+    axes[url] = axesOf(font)
+    features[url] = font.getTableFeatureTags('GSUB')
+  }
+  return { results, kept, axes, features, warnings, infos }
+}
+
+describe('featureTags', () => {
+  test('maps font-variant values to features', () => {
+    expect(featureTags('normal', 'normal')).toEqual([])
+    expect(featureTags('all-small-caps tabular-nums unknown', 'normal')).toEqual([
+      'smcp',
+      'c2sc',
+      'tnum',
+    ])
+  })
+
+  test('reads the features font-feature-settings turns on', () => {
+    expect(
+      featureTags('normal', `"ss01", 'cv05' 3, "zero" on, "liga" 0, "calt" off, "toolong"`),
+    ).toEqual(['ss01', 'cv05', 'zero'])
+  })
+})
+
+describe('subset, attributing text to faces', () => {
+  test('goes through the families in order, for the characters each has', async () => {
+    const { kept } = await run({
+      fonts: { 'a.woff2': latin, 'b.woff2': cyrillic },
+      faces: [face('a.woff2', { family: 'A' }), face('b.woff2', { family: 'My B' })],
+      texts: [[{ family: 'Missing, A, "My B", serif' }, 'xЖ']],
+    })
+    expect(kept).toEqual({ 'a.woff2': 'x', 'b.woff2': 'Ж' })
+  })
+
+  test("tries a family's later rules first, within their unicode-range", async () => {
+    const { kept } = await run({
+      fonts: { 'a.woff2': latin, 'b.woff2': serifOpsz },
+      faces: [face('a.woff2'), face('b.woff2', { unicodeRange: 'U+61-62, U+004?' })],
+      texts: [[{}, 'abcAP']],
+    })
+    expect(kept).toEqual({ 'a.woff2': 'Pc', 'b.woff2': 'Aab' })
+  })
+
+  test('matches the style, and falls back to the other when the family lacks it', async () => {
+    const fonts = { 'normal.woff2': latin, 'italic.woff2': serifOpsz }
+    const faces = [face('normal.woff2'), face('italic.woff2', { style: 'italic' })]
+    const texts: [Props, string][] = [
+      [{}, 'a'],
+      [{ style: 'italic' }, 'b'],
+      [{ style: 'oblique 10deg' }, 'c'],
+    ]
+    expect((await run({ fonts, faces, texts })).kept).toEqual({
+      'normal.woff2': 'a',
+      'italic.woff2': 'bc',
+    })
+    expect((await run({ fonts, faces: [faces[0]], texts })).kept).toEqual({ 'normal.woff2': 'abc' })
+  })
+
+  test('matches the weight', async () => {
+    const { kept } = await run({
+      fonts: { 'light.woff2': latin, 'bold.woff2': serifOpsz },
+      faces: [face('light.woff2', { weight: '100 500' }), face('bold.woff2', { weight: '700' })],
+      texts: [
+        [{ weight: '400' }, 'a'],
+        [{ weight: '700' }, 'b'],
+      ],
+    })
+    expect(kept).toEqual({ 'light.woff2': 'a', 'bold.woff2': 'b' })
+  })
+
+  test('leaves alone the fonts that are not used', async () => {
+    const { results } = await run({
+      fonts: { 'a.woff2': latin, 'b.woff2': cyrillic },
+      faces: [face('a.woff2', { family: 'A' }), face('b.woff2', { unicodeRange: 'U+400-4FF' })],
+      texts: [[{}, 'a']],
+    })
+    expect(results).toEqual([])
+  })
+})
+
+describe('subset, narrowing the axes', () => {
+  const fonts = { 'a.woff2': serifOpsz }
+  const axesFor = async (texts: Props[], descriptors: Partial<Face> = {}) =>
+    (
+      await run({
+        fonts,
+        faces: [face('a.woff2', descriptors)],
+        texts: texts.map((props) => [props, 'a'] as [Props, string]),
+      })
+    ).axes['a.woff2']
+
+  test('to the range of the values drawn', async () => {
+    expect(
+      await axesFor([
+        { weight: '300', size: '10px' },
+        { weight: '600', size: '40.5px' },
+      ]),
+    ).toEqual({ wght: [300, 600], opsz: [10, 40.5] })
+  })
+
+  test("within the font's and the rule's", async () => {
+    // 100 and 1000 are drawn at the ends of the axis, so it stays whole.
+    expect(await axesFor([{ weight: '100' }, { weight: '1000' }], { weight: '1 1000' })).toEqual({
+      wght: [200, 900],
+    })
+    expect(
+      await axesFor(
+        [
+          { weight: '100', size: '1px' },
+          { weight: '900', size: '99px' },
+        ],
+        {
+          weight: '400 600',
+        },
+      ),
+    ).toEqual({ wght: [400, 600], opsz: [8, 60] })
+  })
+
+  test('with font-variation-settings first', async () => {
+    const variationSettings = '"wght" 550, "opsz" 20'
+    expect(
+      await axesFor([
+        { variationSettings },
+        { variationSettings: '"opsz" 30, "wght" 650', weight: '900' },
+      ]),
+    ).toEqual({ wght: [550, 650], opsz: [20, 30] })
+  })
+
+  test('with opsz at its default without optical sizing', async () => {
+    const font = await openFont(await fs.readFile(fontFile(serifOpsz)))
+    const initial = font.getAxisInfos().opsz.default
+    const axes = await axesFor([
+      { opticalSizing: 'none', size: '50px' },
+      { size: '50px', weight: '700' },
+    ])
+    expect(axes.opsz).toEqual([initial, 50])
+  })
+})
+
+describe('subset, keeping features', () => {
+  test('keeps those the text turns on, and the fractions around a fraction slash', async () => {
+    const featuresFor = async (props: Props, text: string) =>
+      (
+        await run({
+          fonts: { 'a.woff2': latin },
+          faces: [face('a.woff2')],
+          texts: [[props, text]],
+        })
+      ).features['a.woff2']
+    const digits = '0123456789'
+    const initial = await featuresFor({}, digits)
+    expect(initial).not.toContain('tnum')
+    expect(initial).not.toContain('frac')
+    expect(await featuresFor({ variant: 'tabular-nums' }, digits)).toContain('tnum')
+    expect(await featuresFor({ featureSettings: '"tnum"' }, digits)).toContain('tnum')
+    expect(await featuresFor({}, `${digits}\u2044`)).toContain('frac')
+  })
+})
+
+describe('subset, writing the files', () => {
+  test('keeps the fonts that share a file name whole, with a warning each', async () => {
+    const { results, warnings } = await run({
+      fonts: { 'a/font.woff2': latin, 'b/font.woff2': serifOpsz },
+      faces: [face('a/font.woff2', { family: 'A' }), face('b/font.woff2', { family: 'B' })],
+      texts: [
+        [{ family: 'A' }, 'a'],
+        [{ family: 'B' }, 'b'],
+      ],
+    })
+    expect(results).toEqual([])
+    expect(warnings).toEqual(
+      ['a', 'b'].map(
+        (dir) =>
+          `vite-plugin-subfont: kept ${dir}/font.woff2 whole, as another font is also named font.woff2`,
+      ),
+    )
+  })
+
+  test('leaves a font its subset would not make smaller', async () => {
+    const options = {
+      faces: [face('a.woff2')],
+      texts: [[{}, 'ЖЯ']] as [Props, string][],
+    }
+    const [{ subset: file }] = (await run({ fonts: { 'a.woff2': cyrillic }, ...options })).results
+    // Again, there is nothing left to remove.
+    const { results } = await run({ fonts: { 'a.woff2': await fs.readFile(file) }, ...options })
+    expect(results).toEqual([])
+  })
+
+  test("reports the original's characters as ranges, and the changes in a summary", async () => {
+    const { results } = await run({
+      fonts: { 'a.woff2': cyrillic },
+      faces: [face('a.woff2')],
+      texts: [[{ weight: '500' }, 'ЖЯ']],
+    })
+    const [{ ranges, summary, drop }] = results
+    const cps = ranges.flatMap(([from, to]) =>
+      Array.from({ length: to - from + 1 }, (_, i) => from + i),
+    )
+    const font = await openFont(await fs.readFile(fontFile(cyrillic)))
+    expect(cps).toEqual([...font.collectUnicodes()].sort((a, b) => a - b))
+    // Merged: no range touches the next.
+    expect(ranges.every(([from], i) => !i || from > ranges[i - 1][1] + 1)).toBe(true)
+    expect(drop).toBe(false)
+    expect(summary).toMatch(/^ {2}a\.woff2 {2}[\d.]+ KiB → [\d.]+ KiB {2}\(2 chars, wght 500\)$/)
+  })
+
+  test('says a font that draws nothing is only a fallback, with `fallback`', async () => {
+    const options = {
+      fonts: { 'a.woff2': latin, 'b.woff2': cyrillic },
+      faces: [face('a.woff2'), face('b.woff2')],
+      texts: [[{}, 'a']] as [Props, string][],
+    }
+    const summaries = async (fallback: boolean) =>
+      (await run({ ...options, fallback })).results
+        .filter((result) => result.drop)
+        .map((result) => result.summary.replace(/[\d.]+ KiB/, 'N KiB'))
+    expect(await summaries(false)).toEqual(['  b.woff2  N KiB → @font-face removed  (0 chars)'])
+    expect(await summaries(true)).toEqual(['  b.woff2  N KiB → fallback only  (0 chars)'])
+  })
+})
+
+describe('subset, reporting the characters no font has', () => {
+  test('by font-family, but spaces, ignorable characters and system fonts', async () => {
+    const { warnings, infos } = await run({
+      fonts: { 'a.woff2': latin },
+      faces: [face('a.woff2')],
+      texts: [
+        [{ family: 'F, serif' }, 'a\u3000\u200d中\u{e000}'],
+        [{ family: 'serif' }, '文'],
+      ],
+    })
+    expect(warnings).toEqual([
+      'vite-plugin-subfont: no web font has these characters, so browsers draw them with a system font:\n' +
+        '  F, serif: 中 U+E000',
+    ])
+    expect(infos).toEqual([])
+  })
+
+  test('counts those of the fonts the build does not emit', async () => {
+    const outDir = await folder({ 'fonts/public.woff2': await fs.readFile(fontFile(cyrillic)) })
+    const { results, warnings } = await run({
+      fonts: {},
+      outDir,
+      faces: [
+        face('fonts/public.woff2'),
+        // Can't be read: it may have any character of its unicode-range.
+        face('https://fonts.test/a.woff2', { unicodeRange: 'U+4E00-9FFF' }),
+      ],
+      texts: [[{}, 'Ж中a']],
+    })
+    expect(results).toEqual([])
+    expect(warnings).toEqual([expect.stringMatching(/\n {2}F: a$/)])
+  })
+
+  test('lists at most 100', async () => {
+    const chars = new Set(Array.from({ length: 105 }, (_, i) => 0x4e00 + i))
+    const { infos, warnings } = await run({
+      fonts: { 'a.woff2': latin },
+      extra: { texts: [{ chars }], faces: [face('a.woff2')], features: [] },
+    })
+    expect(warnings).toEqual([])
+    expect(infos).toHaveLength(1)
+    expect(infos[0]).toContain('of `include` and `text`: 一 ')
+    expect(infos[0]).toMatch(/ … \(5 more\)$/)
+  })
+})
+
+describe('subset, keeping the characters of include', () => {
+  test('adds them to those drawn, with the axes they widen', async () => {
+    const { kept, axes } = await run({
+      fonts: { 'a.woff2': latin, 'b.woff2': serifOpsz },
+      faces: [face('a.woff2'), face('b.woff2', { family: 'G' })],
+      texts: [
+        [{ weight: '400' }, 'a'],
+        [{ family: 'G', size: '20px' }, 'a'],
+      ],
+      extra: {
+        texts: [
+          { chars: new Set([0x62]), families: ['f'], weight: [600, 700] },
+          { chars: new Set([0x63]), families: ['G'] },
+        ],
+        faces: [face('a.woff2'), face('b.woff2', { family: 'G' })],
+        features: [],
+      },
+    })
+    expect(kept).toEqual({ 'a.woff2': 'ab', 'b.woff2': 'ac' })
+    expect(axes).toEqual({
+      'a.woff2': { wght: [400, 700] },
+      'b.woff2': { wght: [200, 900], opsz: [8, 60] },
+    })
+  })
+})
