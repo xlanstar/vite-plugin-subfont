@@ -286,17 +286,18 @@ function rewriteFaces(swaps: [source: string, Swap][]): Plugin {
         const first = /url\(\s*(["']?)([^"')]+)\1\s*\)/.exec(rule)
         const entry = first && found.find((entry) => first[2].endsWith(entry.marker))
         if (!entry) continue
-        let replacement = ''
+        let replacement = entry.drop ? '' : rule
         if (entry.fallback && emit) {
-          const full = fallbackRule(
-            swapURL(rule, first[0], await url(entry.source)),
-            entry.fallback,
-          )
-          const subset = inlined(environment.config.build.assetsInlineLimit, entry)
-            ? rule
-            : swapURL(rule, first[0], await url(entry.subset, entry.buffer))
-          replacement = entry.drop ? full : full + subset
-        } else if (!entry.drop) replacement = rule
+          // Fonts no rule uses aren't emitted.
+          const unicodeRange = fallbackRange(rule, entry.fallback)
+          const full = unicodeRange
+            ? swapURL(withRange(rule, unicodeRange), first[0], await url(entry.source))
+            : ''
+          if (!entry.drop && !inlined(environment.config.build.assetsInlineLimit, entry)) {
+            replacement = swapURL(rule, first[0], await url(entry.subset, entry.buffer))
+          }
+          replacement = full + replacement
+        }
         css += code.slice(last, index) + replacement
         last = index + rule.length
       }
@@ -321,12 +322,14 @@ function inlined(
   )
 }
 
+const unicodeRangeRE = /unicode-range\s*:\s*([^;}]+)/i
+
 /**
- * The rule of a fallback: its unicode-range is the original's characters, within the rule's own,
- * so browsers only download it for characters it has. Empty when it has none of them.
+ * The unicode-range of a fallback's rule: the original's characters, within the rule's own, so
+ * browsers only download it for characters it has. Empty when it has none of them.
  */
-function fallbackRule(rule: string, chars: [number, number][]) {
-  const declared = /unicode-range\s*:\s*([^;}]+)/i.exec(rule)
+function fallbackRange(rule: string, chars: [number, number][]) {
+  const declared = unicodeRangeRE.exec(rule)
   const within = declared
     ? merge(
         [...declared[1].matchAll(/U\+([\da-f?]+)(?:-([\da-f]+))?/gi)].map(([, from, to]) => [
@@ -341,15 +344,17 @@ function fallbackRule(rule: string, chars: [number, number][]) {
       if (from <= max && min <= to) ranges.push([Math.max(from, min), Math.min(to, max)])
     }
   }
-  if (!ranges.length) return ''
   const hex = (n: number) => n.toString(16).toUpperCase()
-  const range = merge(ranges)
+  return merge(ranges)
     .map(([from, to]) => (from === to ? `U+${hex(from)}` : `U+${hex(from)}-${hex(to)}`))
     .join(',')
-  return declared
-    ? rule.replace(declared[0], `unicode-range:${range}`)
-    : rule.replace(/;?\s*\}$/, `;unicode-range:${range}}`)
 }
+
+/** A rule with another unicode-range. */
+const withRange = (rule: string, range: string) =>
+  unicodeRangeRE.test(rule)
+    ? rule.replace(unicodeRangeRE, `unicode-range:${range}`)
+    : rule.replace(/;?\s*\}$/, `;unicode-range:${range}}`)
 
 /** Sorted, merged ranges. */
 function merge(ranges: [number, number][] | number[][]) {

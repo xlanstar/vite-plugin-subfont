@@ -186,9 +186,10 @@ describe('the fallbacks', () => {
   })
 
   test('take the place of a dropped font', async () => {
-    const { rules } = await build(rule('A', './a.woff2'), swaps({ drop: true }))
+    const { rules, fonts } = await build(rule('A', './a.woff2'), swaps({ drop: true }))
     expect(rules).toHaveLength(1)
     expect(rules[0]).toContain('<original a.woff2>')
+    expect(fonts).toEqual(['original a.woff2'])
   })
 
   test.for([
