@@ -55,7 +55,7 @@ interface Swap {
   fallback?: [number, number][]
 }
 type Swaps = Record<string, Swap>
-const fontRE = /\.(woff2?|ttf|otf)$/
+const fontRE = /\.(woff2?|ttf|otf)$/i
 /** The modules vite:css compiles. */
 const cssRE = /\.(css|less|sass|scss|styl|stylus|pcss|postcss|sss)(?:$|\?)/
 
