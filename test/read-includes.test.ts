@@ -76,10 +76,10 @@ describe('readIncludes', () => {
 
   test('counts the characters written as escapes', async () => {
     const { charsOf } = await read(
-      { 'a.js': String.raw`\u4e2d\u{1F600}\ud83d\ude80\u{110000}\u12` },
+      { 'a.js': String.raw`\u4e2d\u{1F600}\ud83d\ude80\u{110000}\u12 caf\xe9` },
       [{ files: '*.js' }],
     )
-    for (const char of ['中', '😀', '🚀']) expect(charsOf[0]).toContain(char)
+    for (const char of ['中', '😀', '🚀', 'é']) expect(charsOf[0]).toContain(char)
     // Lone surrogates are no characters.
     expect(charsOf[0]).not.toMatch(/\p{Surrogate}/u)
   })

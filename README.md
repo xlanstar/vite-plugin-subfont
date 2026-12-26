@@ -87,7 +87,7 @@ subfont({
 ```
 
 - Each file is read as UTF-8 text; files that aren't are skipped with a warning. Characters
-  written as `\uXXXX` or `\u{…}` escapes, as in minified JavaScript, count too.
+  written as `\uXXXX`, `\u{…}` or `\xXX` escapes, as in minified JavaScript, count too.
 - Every `@font-face` rule keeps the characters its file has within its `unicode-range`, so a
   Latin font doesn't take Chinese characters. A rule whose file has none of them is left alone,
   unless the scan finds text drawn with it.

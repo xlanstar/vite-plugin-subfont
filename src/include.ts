@@ -57,8 +57,8 @@ export function includeEntries(
 /**
  * Reads the files each entry's globs match, relative to `root`. Each glob (but `!` ones, which
  * exclude files from their entry) must match a file, so a moved package fails the build instead
- * of shrinking the subsets. Characters written as `\uXXXX` or `\u{…}` escapes, as in minified
- * JavaScript, count too.
+ * of shrinking the subsets. Characters written as `\uXXXX`, `\u{…}` or `\xXX` escapes, as in
+ * minified JavaScript, count too.
  */
 export async function readIncludes(
   root: string,
@@ -116,9 +116,9 @@ export async function readIncludes(
 function addChars(chars: Set<number>, content: string) {
   // Surrogate pairs written as two escapes decode to one character.
   const unescaped = content.replace(
-    /\\u(?:([\da-f]{4})|\{([\da-f]{1,6})\})/gi,
-    (escape, hex, braced) => {
-      const cp = parseInt(hex ?? braced, 16)
+    /\\(?:u([\da-f]{4})|u\{([\da-f]{1,6})\}|x([\da-f]{2}))/gi,
+    (escape, hex, braced, byte) => {
+      const cp = parseInt(hex ?? braced ?? byte, 16)
       return cp <= 0x10ffff ? String.fromCodePoint(cp) : escape
     },
   )
