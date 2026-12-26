@@ -209,6 +209,18 @@ describe('scan', () => {
     expect(await drawn(body, 'select{font-family:F}')).toBe('abd')
   })
 
+  test('adds the ellipsis of cut text', async () => {
+    expect(await drawn('<p>a</p>', 'p{text-overflow:ellipsis}')).toBe(sortedChars('a….'))
+    const clamp = 'p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}'
+    expect(await drawn('<p>a</p>', clamp)).toBe(sortedChars('a….'))
+  })
+
+  test('adds the hyphens words are broken with', async () => {
+    expect(await drawn('<p>a</p>', 'p{hyphens:auto}')).toBe(sortedChars('a‐-'))
+    expect(await drawn('a&shy;b')).toBe(sortedChars('a\u00adb‐-'))
+    expect(await drawn('<p>a&shy;b</p>', 'p{hyphens:none}')).toBe(sortedChars('a\u00adb'))
+  })
+
   test('records the text drawn on canvases, with its font', async () => {
     const script =
       'const c=document.createElement("canvas").getContext("2d");' +

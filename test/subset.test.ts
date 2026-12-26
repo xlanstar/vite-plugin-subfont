@@ -415,12 +415,12 @@ describe('subset, writing the files', () => {
 })
 
 describe('subset, reporting the characters no font has', () => {
-  test('by font-family, but spaces, ignorable characters and system fonts', async () => {
+  test('by font-family, but spaces, hyphens, ignorable characters and system fonts', async () => {
     const { warnings, infos } = await run({
       fonts: { 'a.woff2': latin },
       faces: [face('a.woff2')],
       texts: [
-        [{ family: 'F, serif' }, 'a\u3000\u200d中\u{e000}'],
+        [{ family: 'F, serif' }, 'a\u3000\u2010\u200d中\u{e000}'],
         [{ family: 'serif' }, '文'],
       ],
     })

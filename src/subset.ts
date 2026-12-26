@@ -483,8 +483,11 @@ function addAxisValues(used: FileUsage, tag: string, values: Set<number> | null)
   else used.axes.set(tag, new Set([...(current ?? []), ...values]))
 }
 
-/** Browsers substitute spaces and skip default ignorables, so the fonts needn't have them. */
-const unrendered = /^[\s\p{Default_Ignorable_Code_Point}]$/u
+/**
+ * Browsers substitute spaces, and the hyphen they break words with, and skip default ignorables,
+ * so the fonts needn't have them.
+ */
+const unrendered = /^[\s\u2010\p{Default_Ignorable_Code_Point}]$/u
 
 /**
  * Messages listing the characters no face has, so browsers draw them with a system font: first

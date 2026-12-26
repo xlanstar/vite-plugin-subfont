@@ -264,10 +264,21 @@ function collectText(): [string, string][] {
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const el = node.parentElement
-    if (el?.checkVisibility()) add(getComputedStyle(el), (node as Text).data, el)
+    if (!el?.checkVisibility()) continue
+    const style = getComputedStyle(el)
+    const text = (node as Text).data
+    add(style, text, el)
+    // Broken with a hyphen, or a hyphen-minus when the font has none.
+    const hyphenated = style.hyphens === 'auto' || text.includes('\u00ad')
+    if (hyphenated && style.hyphens !== 'none') add(style, '\u2010-', el)
   }
   for (const el of document.body.querySelectorAll('*')) {
     if (!el.checkVisibility()) continue
+    const { textOverflow, webkitLineClamp } = getComputedStyle(el)
+    // Cut with an ellipsis, or periods when the font has none.
+    if (textOverflow === 'ellipsis' || webkitLineClamp !== 'none') {
+      add(getComputedStyle(el), '….', el)
+    }
     for (const pseudo of ['::before', '::after']) {
       const style = getComputedStyle(el, pseudo)
       add(style, content(style.content, el, style.quotes), el)

@@ -184,11 +184,12 @@ Vite then emits the font with a hashed name and the plugin subsets it, while
    both sides of every width media query in its CSS. For each visible text node it records the
    computed font properties (family, weight, style, size, stretch, optical sizing, variation
    settings, `font-variant`, `font-feature-settings`) and `text-transform`, plus `::before` and
-   `::after` content with its counters and quotes, list markers, input values and placeholders, select options, and canvas
-   `fillText`/`strokeText` calls.
+   `::after` content with its counters and quotes, list markers, input values and placeholders,
+   select options, the hyphens and ellipses browsers insert, and canvas `fillText`/`strokeText`
+   calls.
 2. **Attribute.** Each character is matched to the `@font-face` the browser draws it with:
-   families in order, later rules of a family first, then style, weight, `unicode-range` and the
-   font's own character map. A face whose `unicode-range` covers a character its file lacks is
+   families in order, a family's rules by width, style and nearest weight, the later ones first,
+   then `unicode-range` and the font's own character map. A face whose `unicode-range` covers a character its file lacks is
    still downloaded by browsers; when its file draws no character at all, its `@font-face` rules
    are removed, unless that would make the browser draw the text with another face of the family
    (one of another weight or style), in which case it is subset to (almost) nothing. The
