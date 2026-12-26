@@ -267,11 +267,19 @@ describe('include, with the scan', () => {
         const file = (name: string) =>
           require.resolve(`@fontsource-variable/inter/files/inter-${name}-wght-normal.woff2`)
         const faces = [
-          { family: 'F', style: 'normal', weight: '100 900', unicodeRange: '', url: 'fill.woff2' },
           {
             family: 'F',
             style: 'normal',
             weight: '100 900',
+            stretch: 'auto',
+            unicodeRange: '',
+            url: 'fill.woff2',
+          },
+          {
+            family: 'F',
+            style: 'normal',
+            weight: '100 900',
+            stretch: 'auto',
             // Latin-ext has neither letter drawn.
             unicodeRange: 'U+41-7A, U+100-17F',
             url: 'ext.woff2',
@@ -331,6 +339,7 @@ describe('include entries with weights', () => {
         family: 'F',
         style: 'normal',
         weight,
+        stretch: 'auto',
         unicodeRange: '',
         url,
       })

@@ -75,7 +75,14 @@ function loadLightningCSS(root: string): LightningCSS {
 }
 
 function toFace(properties: FontFaceProperty[], sheet: URL, base: URL): Face | undefined {
-  const face: Face = { family: '', style: 'normal', weight: 'auto', unicodeRange: '', url: '' }
+  const face: Face = {
+    family: '',
+    style: 'normal',
+    weight: 'auto',
+    stretch: 'auto',
+    unicodeRange: '',
+    url: '',
+  }
   // The last declaration of a descriptor wins.
   for (const property of properties) {
     switch (property.type) {
@@ -90,6 +97,13 @@ function toFace(properties: FontFaceProperty[], sheet: URL, base: URL): Face | u
         face.weight = min === max ? `${min}` : `${min} ${max}`
         break
       }
+      case 'font-stretch':
+        face.stretch = property.value
+          .map((stretch) =>
+            stretch.type === 'percentage' ? `${stretch.value * 100}%` : stretch.value,
+          )
+          .join(' ')
+        break
       case 'unicode-range':
         face.unicodeRange = property.value
           .map(({ start, end }) =>

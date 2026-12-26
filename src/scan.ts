@@ -24,6 +24,8 @@ export interface Face {
   style: string
   /** One or two values; `auto` when the rule has none. */
   weight: string
+  /** Like `weight`. */
+  stretch: string
   unicodeRange: string
   /**
    * The font's URL, made relative to the build's base when it belongs to the build; `data:` for
@@ -257,6 +259,7 @@ function collectFaces(): Face[] {
           family: unquote(get('font-family')),
           style: get('font-style') || 'normal',
           weight: get('font-weight') || 'auto',
+          stretch: get('font-stretch') || 'auto',
           unicodeRange: get('unicode-range'),
           // Inlined fonts are only told apart from the others.
           url: protocol === 'data:' ? 'data:' : origin + pathname,

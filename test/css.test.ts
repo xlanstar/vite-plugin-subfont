@@ -67,6 +67,15 @@ describe('parseCSS', () => {
     expect(faces.map((face) => face.weight)).toEqual([expected])
   })
 
+  test.for([
+    ['condensed', 'condensed condensed'],
+    ['62.5% 100%', '62.5% 100%'],
+    ['auto', 'auto'],
+  ])('reads the font-stretch "%s"', async ([stretch, expected]) => {
+    const { faces } = await parse({ 'a.css': face(`font-stretch:${stretch}`) })
+    expect(faces.map((face) => face.stretch)).toEqual([expected])
+  })
+
   test('the last declaration of a descriptor wins', async () => {
     const { faces } = await parse({ 'a.css': face('font-weight:400;font-weight:700') })
     expect(faces.map((face) => face.weight)).toEqual(['700'])

@@ -177,7 +177,7 @@ describe('scan', () => {
             '@font-face{font-family:Local;src:local("Arial")}',
         )}`,
         'assets/a.css':
-          '@media screen{@font-face{font-family:"My Font";font-style:italic;font-weight:200 700;' +
+          '@media screen{@font-face{font-family:"My Font";font-style:italic;font-weight:200 700;font-stretch:75% 100%;' +
           'src:local("x"),url("./a%20b.woff2?v=1") format("woff2"),url(c.ttf);unicode-range:U+41-5A}}' +
           '@font-face{font-family:Remote;src:url(https://fonts.test/a.woff2)}',
       },
@@ -192,11 +192,13 @@ describe('scan', () => {
     expect(faces.find((face) => face.family === 'My Font')).toMatchObject({
       style: 'italic',
       weight: '200 700',
+      stretch: '75% 100%',
       unicodeRange: 'U+41-5A',
     })
     expect(faces.find((face) => face.family === 'Remote')).toMatchObject({
       style: 'normal',
       weight: 'auto',
+      stretch: 'auto',
       unicodeRange: '',
     })
   })

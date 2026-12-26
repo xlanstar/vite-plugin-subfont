@@ -103,13 +103,15 @@ interface FontFile {
 }
 
 type Range = readonly [min: number, max: number]
-/** A face with its family in lower case, and its unicode-range and weight range parsed. */
-interface KnownFace extends Omit<Face, 'weight'> {
+/** A face with its family in lower case, and its unicode-range, weight and stretch parsed. */
+interface KnownFace extends Omit<Face, 'weight' | 'stretch'> {
   ranges: number[][]
   /** The weights it is matched at. */
   weight: Range
-  /** What browsers clamp the values of its axes to: without a `font-weight`, nothing. */
-  axisRanges: { wght: Range }
+  /** The widths it is matched at, in percent. */
+  stretch: Range
+  /** What browsers clamp the values of its axes to: nothing without the descriptor. */
+  axisRanges: { wght: Range; wdth: Range }
 }
 
 /** Per font file: characters, features, and the values each axis is drawn at (null: keep the axis). */
@@ -221,6 +223,20 @@ async function loadFonts(faces: Face[], pathOf: (url: string) => string | undefi
   return new Map<string, FontFile>(entries.flat())
 }
 
+const unbounded: Range = [-Infinity, Infinity]
+/** `font-stretch` keywords, in percent. */
+const stretchKeywords = {
+  'ultra-condensed': 50,
+  'extra-condensed': 62.5,
+  condensed: 75,
+  'semi-condensed': 87.5,
+  normal: 100,
+  'semi-expanded': 112.5,
+  expanded: 125,
+  'extra-expanded': 150,
+  'ultra-expanded': 200,
+}
+
 function parseFaces(faces: Face[]): KnownFace[] {
   const ranges = (face: Face) =>
     face.unicodeRange
@@ -231,12 +247,14 @@ function parseFaces(faces: Face[]): KnownFace[] {
       : [[0, 0x10ffff]]
   return faces.map((face) => {
     const weight = descriptorRange(face.weight, { normal: 400, bold: 700 })
+    const stretch = descriptorRange(face.stretch, stretchKeywords)
     return {
       ...face,
       family: face.family.toLowerCase(),
       ranges: ranges(face),
       weight: weight ?? [400, 400],
-      axisRanges: { wght: weight ?? [-Infinity, Infinity] },
+      stretch: stretch ?? [100, 100],
+      axisRanges: { wght: weight ?? unbounded, wdth: stretch ?? unbounded },
     }
   })
 }
@@ -283,6 +301,7 @@ function parseFontProps(key: string) {
     families: familyNames(family),
     weight: Number(weight),
     italic: style !== 'normal',
+    stretch: parseFloat(stretch),
   }
   const settings: Record<string, number> = Object.fromEntries(
     [...variationSettings.matchAll(/["'](\w{4})["']\s+(-?[\d.]+)/g)].map(([, tag, value]) => [
@@ -295,7 +314,7 @@ function parseFontProps(key: string) {
   const axisValue = (tag: string, face: KnownFace, axisDefault: number) => {
     if (tag in settings) return settings[tag]
     if (tag === 'wght') return clamp(props.weight, ...face.axisRanges.wght)
-    if (tag === 'wdth') return parseFloat(stretch)
+    if (tag === 'wdth') return clamp(props.stretch, ...face.axisRanges.wdth)
     if (tag === 'opsz') return opticalSizing === 'auto' ? parseFloat(size) : axisDefault
     return null
   }
@@ -537,16 +556,19 @@ const covers = (face: KnownFace, cp: number) =>
   face.ranges.some(([from, to]) => from <= cp && cp <= to)
 
 /**
- * A family's faces the browser matches to font properties, in the order it tries them: the later
+ * A family's faces the browser matches to font properties (the width, then the style, then the
+ * weight), in the order it tries them: the later
  * @font-face rules first. Whatever characters they cover, it then turns to the next family, not
  * to the family's other faces.
  */
 function matchFaces(
   known: KnownFace[],
   family: string,
-  { weight, italic }: { weight: number; italic: boolean },
+  { weight, italic, stretch }: { weight: number; italic: boolean; stretch: number },
 ) {
-  const faces = known.filter((face) => face.family === family).reverse()
+  const faces = nearest(known.filter((face) => face.family === family).reverse(), (face) =>
+    stretchDistance(face.stretch, stretch),
+  )
   const styled = faces.filter((face) => (face.style !== 'normal') === italic)
   return nearest(styled.length ? styled : faces, (face) => weightDistance(face.weight, weight))
 }
@@ -556,6 +578,15 @@ function nearest(faces: KnownFace[], distance: (face: KnownFace) => number) {
   const distances = faces.map(distance)
   const min = Math.min(...distances)
   return faces.filter((_, i) => distances[i] === min)
+}
+
+/** How far a width range is from a width: up to 100% the narrower ones are nearer, else the wider. */
+function stretchDistance([min, max]: Range, stretch: number) {
+  // Farther than any width of the direction looked in first.
+  const later = 1000
+  if (min <= stretch && stretch <= max) return 0
+  if (max < stretch) return stretch - max + (stretch <= 100 ? 0 : later)
+  return min - stretch + (stretch <= 100 ? later : 0)
 }
 
 /**

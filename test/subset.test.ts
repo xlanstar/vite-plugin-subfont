@@ -15,6 +15,7 @@ const face = (url: string, descriptors: Partial<Face> = {}): Face => ({
   family: 'F',
   style: 'normal',
   weight: '100 900',
+  stretch: 'auto',
   unicodeRange: '',
   url,
   ...descriptors,
@@ -208,6 +209,28 @@ describe('subset, attributing text to faces', () => {
     expect(await nearest('400', '100', '501')).toEqual(['100.woff2'])
     expect(await nearest('300', '200', '350')).toEqual(['200.woff2'])
     expect(await nearest('600', '500', '900')).toEqual(['900.woff2'])
+  })
+
+  test('matches the width first, narrower ones up to 100% and wider ones above', async () => {
+    const kept = async (...stretches: [string, string]) =>
+      (
+        await run({
+          fonts: { 'a.woff2': latin, 'b.woff2': serifOpsz },
+          faces: [
+            face('a.woff2', { stretch: stretches[0], style: 'italic' }),
+            face('b.woff2', { stretch: stretches[1] }),
+          ],
+          texts: [
+            [{ stretch: '50%' }, '1'],
+            [{ stretch: '90%' }, '2'],
+            [{ stretch: '100%' }, '3'],
+            [{ stretch: '110%' }, '4'],
+          ],
+        })
+      ).kept
+    expect(await kept('condensed', '125%')).toEqual({ 'a.woff2': '123', 'b.woff2': '4' })
+    expect(await kept('50% 80%', 'auto')).toEqual({ 'a.woff2': '12', 'b.woff2': '34' })
+    expect(await kept('100% 200%', 'semi-condensed')).toEqual({ 'a.woff2': '34', 'b.woff2': '12' })
   })
 
   test("goes to the next family, not to the family's other weights", async () => {
