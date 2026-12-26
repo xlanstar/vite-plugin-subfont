@@ -1,0 +1,122 @@
+import { describe, expect, test } from 'vitest'
+import { baseURL, parseCSS, relativeURL } from '../dist/css.js'
+import { folder } from './helpers.js'
+
+/** Parses stylesheets, by their path in the build. */
+const parse = async (files: Record<string, string>, base = '/') =>
+  parseCSS(process.cwd(), await folder(files), base)
+const face = (descriptors: string) => `@font-face{font-family:F;src:url(f.woff2);${descriptors}}`
+
+describe('baseURL', () => {
+  test.for([
+    ['/', 'http://vite-plugin-subfont.test/'],
+    ['/docs/', 'http://vite-plugin-subfont.test/docs/'],
+    // Relative bases resolve against each page.
+    ['', 'http://vite-plugin-subfont.test/'],
+    ['./', 'http://vite-plugin-subfont.test/'],
+    ['https://cdn.test/app/', 'https://cdn.test/app/'],
+  ])('serves the base "%s" from %s', ([base, expected]) => {
+    expect(baseURL(base).href).toBe(expected)
+  })
+})
+
+describe('relativeURL', () => {
+  const base = baseURL('/docs/')
+
+  test('makes the URLs under the base relative to it, decoded and without a query', () => {
+    expect(relativeURL(new URL('/docs/assets/a%20b.woff2?v=1#x', base), base)).toBe(
+      'assets/a b.woff2',
+    )
+  })
+
+  test('keeps the other URLs whole', () => {
+    expect(relativeURL(new URL('/other/a.woff2', base), base)).toBe(
+      'http://vite-plugin-subfont.test/other/a.woff2',
+    )
+    expect(relativeURL(new URL('https://fonts.test/a.woff2?v=1', base), base)).toBe(
+      'https://fonts.test/a.woff2',
+    )
+  })
+})
+
+describe('parseCSS', () => {
+  test('reads the descriptors of a rule', async () => {
+    const { faces } = await parse({
+      'a.css': `@font-face{font-family:"My Font";font-style:italic;font-weight:200 700;src:local("My Font"),url(f.woff2) format("woff2"),url(f.ttf);unicode-range:U+41,U+61-7A,U+4??}`,
+    })
+    expect(faces).toMatchObject([
+      {
+        family: 'My Font',
+        style: 'italic',
+        weight: '200 700',
+        unicodeRange: 'U+41, U+61-7A, U+400-4FF',
+        url: 'f.woff2',
+      },
+    ])
+  })
+
+  test.for([
+    ['normal', '400'],
+    ['bold', '700'],
+    ['350', '350'],
+    ['normal bold', '400 700'],
+  ])('reads the font-weight "%s" as %s', async ([weight, expected]) => {
+    const { faces } = await parse({ 'a.css': face(`font-weight:${weight}`) })
+    expect(faces.map((face) => face.weight)).toEqual([expected])
+  })
+
+  test('the last declaration of a descriptor wins', async () => {
+    const { faces } = await parse({ 'a.css': face('font-weight:400;font-weight:700') })
+    expect(faces.map((face) => face.weight)).toEqual(['700'])
+  })
+
+  test('resolves URLs against their stylesheet and the base', async () => {
+    const files = {
+      'assets/a.css':
+        '@font-face{font-family:A;src:url(./a.woff2)}' +
+        '@font-face{font-family:B;src:url(/docs/b.woff2)}' +
+        '@font-face{font-family:C;src:url(https://fonts.test/c.woff2)}' +
+        '@font-face{font-family:D;src:url(data:font/woff2;base64,AAAA)}',
+    }
+    const { faces } = await parse(files, '/docs/')
+    expect(faces.map((face) => face.url)).toEqual([
+      'assets/a.woff2',
+      'b.woff2',
+      'https://fonts.test/c.woff2',
+      'data:',
+    ])
+  })
+
+  test('reads every stylesheet, nested rules included, and each face once', async () => {
+    const { faces } = await parse({
+      'a.css': face(''),
+      'nested/deep/b.css': '@font-face{font-family:F;src:url(../../f.woff2)}',
+      'c.css': `@supports (color:red){@layer x{${face('font-weight:700')}}}`,
+      'd.txt': face('font-weight:900'),
+    })
+    expect(faces.map((face) => face.url)).toEqual(['f.woff2', 'f.woff2'])
+  })
+
+  test('leaves out the rules without a family or a url()', async () => {
+    const { faces } = await parse({
+      'a.css': '@font-face{src:url(a.woff2)}@font-face{font-family:F;src:local("F")}',
+    })
+    expect(faces).toEqual([])
+  })
+
+  test('reads what it can of a stylesheet with errors', async () => {
+    const { faces } = await parse({ 'a.css': `a{color:;;}b{:::}?{}${face('')}` })
+    expect(faces.map((face) => face.url)).toEqual(['f.woff2'])
+  })
+
+  test('lists the features the rules turn on', async () => {
+    const { features } = await parse({
+      'a.css': 'a{font-variant-numeric:tabular-nums slashed-zero}b{font:small-caps 1rem F}',
+      'b.css':
+        'a{font-variant:diagonal-fractions;font-feature-settings:"ss01","cv05" 2,"liga" 0,"kern" off}',
+    })
+    expect(features.sort()).toEqual(
+      ['tnum', 'zero', 'smcp', 'frac', 'numr', 'dnom', 'ss01', 'cv05'].sort(),
+    )
+  })
+})
