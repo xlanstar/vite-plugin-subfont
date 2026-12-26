@@ -271,6 +271,10 @@ function collectText(): [string, string][] {
       add(getComputedStyle(el), el.value)
       add(getComputedStyle(el, '::placeholder'), el.placeholder)
     }
+    // A closed select draws the option chosen in its own font, though options aren't visible.
+    if (el instanceof HTMLSelectElement) {
+      for (const option of el.options) add(getComputedStyle(el), option.label)
+    }
   }
   const probe = document.body.appendChild(document.createElement('span'))
   const canvas = (window as unknown as { __subfontCanvas: Set<string> }).__subfontCanvas

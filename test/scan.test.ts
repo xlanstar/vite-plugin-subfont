@@ -188,6 +188,13 @@ describe('scan', () => {
     expect(textIn(result, 'P')).toBe('b')
   })
 
+  test('reads the options of selects, which may be chosen', async () => {
+    const body =
+      '<select><option>a<option label="b">c<optgroup><option>d</optgroup></select>' +
+      '<select hidden><option>e</select>'
+    expect(await drawn(body, 'select{font-family:F}')).toBe('abd')
+  })
+
   test('records the text drawn on canvases, with its font', async () => {
     const script =
       'const c=document.createElement("canvas").getContext("2d");' +

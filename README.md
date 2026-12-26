@@ -184,7 +184,7 @@ Vite then emits the font with a hashed name and the plugin subsets it, while
    both sides of every width media query in its CSS. For each visible text node it records the
    computed font properties (family, weight, style, size, stretch, optical sizing, variation
    settings, `font-variant`, `font-feature-settings`) and `text-transform`, plus `::before` and
-   `::after` content with its counters and quotes, list markers, input values and placeholders, and canvas
+   `::after` content with its counters and quotes, list markers, input values and placeholders, select options, and canvas
    `fillText`/`strokeText` calls.
 2. **Attribute.** Each character is matched to the `@font-face` the browser draws it with:
    families in order, later rules of a family first, then style, weight, `unicode-range` and the
