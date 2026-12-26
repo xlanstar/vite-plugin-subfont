@@ -172,10 +172,21 @@ function recordCanvasText() {
 
 function collectText(): [string, string][] {
   const texts = new Map<string, Set<string>>()
-  const add = (style: CSSStyleDeclaration, text: string) => {
+  const language = (el: Element) => el.closest('[lang]')?.getAttribute('lang')?.toLowerCase() ?? ''
+  // The case of some letters depends on the language, like Turkish i and Greek accents.
+  const locale = (el: Element) => {
+    try {
+      return Intl.getCanonicalLocales(language(el))[0] ?? 'en'
+    } catch {
+      return 'en'
+    }
+  }
+  const upperCase = (text: string, el: Element) => text.toLocaleUpperCase(locale(el))
+  const lowerCase = (text: string, el: Element) => text.toLocaleLowerCase(locale(el))
+  const add = (style: CSSStyleDeclaration, text: string, el: Element) => {
     const transform = style.textTransform
-    if (transform === 'uppercase' || transform === 'capitalize') text += text.toUpperCase()
-    if (transform === 'lowercase') text += text.toLowerCase()
+    if (transform === 'uppercase' || transform === 'capitalize') text += upperCase(text, el)
+    if (transform === 'lowercase') text += lowerCase(text, el)
     const key = JSON.stringify([
       style.fontFamily,
       style.fontWeight,
@@ -190,7 +201,6 @@ function collectText(): [string, string][] {
     const chars = texts.get(key) ?? texts.set(key, new Set()).get(key)!
     for (const char of text) chars.add(char)
   }
-  const language = (el: Element) => el.closest('[lang]')?.getAttribute('lang')?.toLowerCase() ?? ''
   const unescape = (string: string) =>
     string
       .replace(/\\([\da-f]{1,6})\s?/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
@@ -252,28 +262,29 @@ function collectText(): [string, string][] {
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const el = node.parentElement
-    if (el?.checkVisibility()) add(getComputedStyle(el), (node as Text).data)
+    if (el?.checkVisibility()) add(getComputedStyle(el), (node as Text).data, el)
   }
   for (const el of document.body.querySelectorAll('*')) {
     if (!el.checkVisibility()) continue
     for (const pseudo of ['::before', '::after']) {
       const style = getComputedStyle(el, pseudo)
-      add(style, content(style.content, el, style.quotes))
+      add(style, content(style.content, el, style.quotes), el)
     }
     if (getComputedStyle(el).display.includes('list-item')) {
       const style = getComputedStyle(el, '::marker')
       add(
         style,
         style.content === 'normal' ? marker(style.listStyleType, el) : content(style.content, el),
+        el,
       )
     }
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-      add(getComputedStyle(el), el.value)
-      add(getComputedStyle(el, '::placeholder'), el.placeholder)
+      add(getComputedStyle(el), el.value, el)
+      add(getComputedStyle(el, '::placeholder'), el.placeholder, el)
     }
     // A closed select draws the option chosen in its own font, though options aren't visible.
     if (el instanceof HTMLSelectElement) {
-      for (const option of el.options) add(getComputedStyle(el), option.label)
+      for (const option of el.options) add(getComputedStyle(el), option.label, el)
     }
   }
   const probe = document.body.appendChild(document.createElement('span'))
@@ -281,7 +292,7 @@ function collectText(): [string, string][] {
   for (const entry of canvas) {
     const [font, text] = JSON.parse(entry) as [string, string]
     probe.style.font = font
-    add(getComputedStyle(probe), text)
+    add(getComputedStyle(probe), text, probe)
   }
   probe.remove()
   return [...texts].map(([key, chars]) => [key, [...chars].join('')])

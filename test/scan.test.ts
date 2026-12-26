@@ -133,6 +133,15 @@ describe('scan', () => {
     expect(result).toBe(sortedChars('aßASS' + 'Bb' + 'dD'))
   })
 
+  test("changes the case like the text's language", async () => {
+    const css = '.u{text-transform:uppercase}.l{text-transform:lowercase}'
+    expect(await drawn('<p class="u" lang="tr">i</p>', css)).toBe(sortedChars('iİ'))
+    expect(await drawn('<div lang="tr-TR"><p class="l">I</p></div>', css)).toBe(sortedChars('Iı'))
+    expect(await drawn('<p class="u" lang="el">ά</p>', css)).toBe(sortedChars('άΑ'))
+    // Not a language: like no lang.
+    expect(await drawn('<p class="u" lang="not_a lang">i</p>', css)).toBe(sortedChars('iI'))
+  })
+
   test('reads the content of ::before and ::after', async () => {
     const css =
       'a::before{content:"x\\201C\\"" attr(data-label)}a::after{content:"→"}b::before{content:none}'
