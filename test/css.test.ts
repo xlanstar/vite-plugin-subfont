@@ -130,4 +130,17 @@ describe('parseCSS', () => {
       ['tnum', 'zero', 'smcp', 'frac', 'numr', 'dnom', 'ss01', 'cv05'].sort(),
     )
   })
+
+  test.for([
+    ['font-variant-east-asian:ruby jis78', ['ruby', 'jp78']],
+    ['font-variant-alternates:historical-forms', ['hist']],
+    ['font-variant-numeric:tabular-nums!important', ['tnum']],
+    ['font-variant-numeric:slashed-zero ! important', ['zero']],
+    ['font-feature-settings:"ss01"!important', ['ss01']],
+    ['FONT-VARIANT:Small-Caps', ['smcp']],
+    ['--font-variant:small-caps', []],
+  ] as const)('reads the features of `%s`', async ([declaration, expected]) => {
+    const { features } = await parse({ 'a.css': `a{color:red;${declaration}}` })
+    expect(features).toEqual(expected)
+  })
 })

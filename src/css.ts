@@ -135,11 +135,11 @@ const hex = (n: number) => n.toString(16).toUpperCase()
 /** The features a stylesheet's `font-variant*`, `font-feature-settings` and `font` values turn on. */
 function cssFeatures(css: string) {
   const values = (property: string) =>
-    [...css.matchAll(new RegExp(`(?:^|[{;\\s])${property}\\s*:\\s*([^;{}]+)`, 'g'))].map(
-      ([, value]) => value,
+    [...css.matchAll(new RegExp(`(?:^|[{;\\s])${property}\\s*:\\s*([^;{}]+)`, 'gi'))].map(
+      ([, value]) => value.replace(/!\s*important/gi, ' '),
     )
   return featureTags(
-    [...values('font-variant(?:-[a-z]+)?'), ...values('font')].join(' '),
+    [...values('font-variant(?:-[a-z]+)*'), ...values('font')].join(' ').toLowerCase(),
     values('font-feature-settings').join(', '),
   )
 }

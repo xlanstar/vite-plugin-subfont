@@ -32,6 +32,7 @@ const variantFeatures: Record<string, string[]> = {
   'slashed-zero': ['zero'],
   'discretionary-ligatures': ['dlig'],
   'historical-ligatures': ['hlig'],
+  'historical-forms': ['hist'],
   'small-caps': ['smcp'],
   'all-small-caps': ['smcp', 'c2sc'],
   'petite-caps': ['pcap'],
