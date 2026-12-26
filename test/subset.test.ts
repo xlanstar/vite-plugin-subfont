@@ -133,6 +133,59 @@ describe('subset, attributing text to faces', () => {
     expect(kept).toEqual({ 'light.woff2': 'a', 'bold.woff2': 'b' })
   })
 
+  test('looks for the nearest weight like browsers', async () => {
+    // One font per weight, whichever order the rules are in.
+    const weights = ['400', '700']
+    const nearest = async (weight: string, order: string[]) => {
+      const { kept } = await run({
+        fonts: { '400.woff2': latin, '700.woff2': serifOpsz },
+        faces: order.map((weight) => face(`${weight}.woff2`, { weight })),
+        texts: [[{ weight }, 'a']],
+      })
+      return Object.keys(kept)
+    }
+    for (const order of [weights, [...weights].reverse()]) {
+      const drawn: Record<string, string[]> = {}
+      for (const weight of ['100', '300', '450', '500', '501', '600', '900']) {
+        const [url] = await nearest(weight, order)
+        drawn[url] = [...(drawn[url] ?? []), weight]
+      }
+      expect(drawn).toEqual({
+        '400.woff2': ['100', '300', '450', '500'],
+        '700.woff2': ['501', '600', '900'],
+      })
+    }
+  })
+
+  test('from 400 to 500, looks up to 500, then lighter, then bolder', async () => {
+    const nearest = async (weight: string, ...weights: string[]) => {
+      const names = [latin, serifOpsz]
+      const { kept } = await run({
+        fonts: Object.fromEntries(weights.map((weight, i) => [`${weight}.woff2`, names[i]])),
+        faces: weights.map((weight) => face(`${weight}.woff2`, { weight })),
+        texts: [[{ weight }, 'a']],
+      })
+      return Object.keys(kept)
+    }
+    expect(await nearest('400', '300', '500')).toEqual(['500.woff2'])
+    expect(await nearest('400', '100', '501')).toEqual(['100.woff2'])
+    expect(await nearest('300', '200', '350')).toEqual(['200.woff2'])
+    expect(await nearest('600', '500', '900')).toEqual(['900.woff2'])
+  })
+
+  test("goes to the next family, not to the family's other weights", async () => {
+    const { kept } = await run({
+      fonts: { 'regular.woff2': latin, 'bold.woff2': serifOpsz, 'next.woff2': latin },
+      faces: [
+        face('regular.woff2', { weight: '400' }),
+        face('bold.woff2', { weight: '700', unicodeRange: 'U+41-5A' }),
+        face('next.woff2', { family: 'G' }),
+      ],
+      texts: [[{ family: 'F, G', weight: '700' }, 'Aa']],
+    })
+    expect(kept).toEqual({ 'bold.woff2': 'A', 'next.woff2': 'a' })
+  })
+
   test('leaves alone the fonts that are not used', async () => {
     const { results } = await run({
       fonts: { 'a.woff2': latin, 'b.woff2': cyrillic },

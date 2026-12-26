@@ -288,10 +288,12 @@ function attribute(texts: Texts, known: KnownFace[], files: Map<string, FontFile
     const fontProps = parseFontProps(key)
     const picked = new Map<number, string | undefined>()
     picks.set(key, picked)
+    const { props } = fontProps
+    const families = props.families.map((family) => matchFaces(known, family, props))
     for (const char of chars) {
       const cp = char.codePointAt(0)!
       if (cp < 0x20) continue
-      const { face, missed } = pick(known, files, fontProps.props, cp)
+      const { face, missed } = pick(families, files, cp)
       picked.set(cp, face?.url)
       // Downloaded for this character but without it: dropped, unless they draw another.
       for (const { url } of missed) usageOf(usage, url)
@@ -510,26 +512,55 @@ const covers = (face: KnownFace, cp: number) =>
   face.ranges.some(([from, to]) => from <= cp && cp <= to)
 
 /**
+ * A family's faces the browser matches to font properties, in the order it tries them: the later
+ * @font-face rules first. Whatever characters they cover, it then turns to the next family, not
+ * to the family's other faces.
+ */
+function matchFaces(
+  known: KnownFace[],
+  family: string,
+  { weight, italic }: { weight: number; italic: boolean },
+) {
+  const faces = known.filter((face) => face.family === family).reverse()
+  const styled = faces.filter((face) => (face.style !== 'normal') === italic)
+  return nearest(styled.length ? styled : faces, (face) => weightDistance(face.weight, weight))
+}
+
+/** The faces at the smallest distance. */
+function nearest(faces: KnownFace[], distance: (face: KnownFace) => number) {
+  const distances = faces.map(distance)
+  const min = Math.min(...distances)
+  return faces.filter((_, i) => distances[i] === min)
+}
+
+/**
+ * How far a weight range is from a weight, for CSS font matching: 400 to 500 look for the weights
+ * up to 500, then the lighter ones, then the bolder; lighter weights look for the lighter ones
+ * first, and bolder weights for the bolder.
+ */
+function weightDistance([min, max]: readonly [number, number], weight: number) {
+  // Farther than any weight of the directions looked in before.
+  const later = 1000
+  if (min <= weight && weight <= max) return 0
+  if (max < weight) return weight - max + (weight < 400 ? 0 : later)
+  if (weight > 500 || (weight >= 400 && min <= 500)) return min - weight
+  return min - weight + 2 * later
+}
+
+/**
  * The face a character is drawn with, and the ones the browser downloads before it because their
- * unicode-range covers the character but their file lacks it. Like browsers, it checks families
- * in order and a family's later @font-face rules first.
+ * unicode-range covers the character but their file lacks it.
  */
 function pick(
-  known: KnownFace[],
+  families: KnownFace[][],
   files: Map<string, FontFile>,
-  { families, weight, italic }: { families: string[]; weight: number; italic: boolean },
   cp: number,
 ): { face?: KnownFace; missed: KnownFace[] } {
   const missed: KnownFace[] = []
-  for (const name of families) {
-    const candidates = known.filter((face) => face.family === name && covers(face, cp)).reverse()
-    const styled = candidates.filter((face) => (face.style !== 'normal') === italic)
-    const list = styled.length ? styled : candidates
-    const weighted = list.filter((f) => f.weight[0] <= weight && weight <= f.weight[1])
-    for (const face of weighted.length ? weighted : list) {
-      if (files.get(face.url)!.font.unicodes.has(cp)) return { face, missed }
-      missed.push(face)
-    }
+  for (const face of families.flat()) {
+    if (!covers(face, cp)) continue
+    if (files.get(face.url)!.font.unicodes.has(cp)) return { face, missed }
+    missed.push(face)
   }
   return { missed }
 }
