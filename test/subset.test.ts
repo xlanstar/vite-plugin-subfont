@@ -97,6 +97,24 @@ describe('subset, attributing text to faces', () => {
     expect(kept).toEqual({ 'a.woff2': 'x', 'b.woff2': 'Ж' })
   })
 
+  test('matches family names in any case, with commas and quotes in them', async () => {
+    const { kept, warnings } = await run({
+      fonts: { 'a.woff2': latin, 'b.woff2': serifOpsz, 'c.woff2': cyrillic },
+      faces: [
+        face('a.woff2', { family: 'My Font' }),
+        face('b.woff2', { family: 'B, "C"' }),
+        face('c.woff2', { family: 'Ж' }),
+      ],
+      texts: [
+        [{ family: '"my font", serif' }, 'a'],
+        [{ family: String.raw`"b, \"c\"", serif` }, 'b'],
+        [{ family: 'ж,serif' }, 'Ж'],
+      ],
+    })
+    expect(kept).toEqual({ 'a.woff2': 'a', 'b.woff2': 'b', 'c.woff2': 'Ж' })
+    expect(warnings).toEqual([])
+  })
+
   test("tries a family's later rules first, within their unicode-range", async () => {
     const { kept } = await run({
       fonts: { 'a.woff2': latin, 'b.woff2': serifOpsz },

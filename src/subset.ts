@@ -102,7 +102,7 @@ interface FontFile {
   font: Font
 }
 
-/** A face with its unicode-range and weight range parsed. */
+/** A face with its family in lower case, and its unicode-range and weight range parsed. */
 interface KnownFace extends Omit<Face, 'weight'> {
   ranges: number[][]
   weight: readonly [number, number]
@@ -227,7 +227,12 @@ function parseFaces(faces: Face[]): KnownFace[] {
       : [[0, 0x10ffff]]
   return faces.map((face) => {
     const [min, max = min] = face.weight.split(' ').map(Number)
-    return { ...face, ranges: ranges(face), weight: [min, max] as const }
+    return {
+      ...face,
+      family: face.family.toLowerCase(),
+      ranges: ranges(face),
+      weight: [min, max] as const,
+    }
   })
 }
 
@@ -240,6 +245,12 @@ export function featureTags(variant: string, featureSettings: string) {
       .map(([, tag]) => tag),
   ]
 }
+
+/** The names of a computed `font-family`, in lower case: they match case-insensitively. */
+const familyNames = (family: string) =>
+  [...family.matchAll(/"((?:[^"\\]|\\.)*)"|[^\s,][^,]*/g)].map(([name, quoted]) =>
+    (quoted?.replace(/\\(.)/g, '$1') ?? name.trim()).toLowerCase(),
+  )
 
 /** A texts key's font properties, the features they turn on and the axis values they set. */
 function parseFontProps(key: string) {
@@ -255,7 +266,7 @@ function parseFontProps(key: string) {
     featureSettings,
   ] = JSON.parse(key) as FontProps
   const props = {
-    families: family.split(/,\s*/).map((name) => name.replace(/(?:^["'])|(?:["']$)/g, '')),
+    families: familyNames(family),
     weight: Number(weight),
     italic: style !== 'normal',
   }
@@ -410,14 +421,12 @@ function entryFaces(
   families: string[] | undefined,
   weight: readonly [number, number] | undefined,
 ) {
-  // Family names match case-insensitively.
   const names = families?.map((family) => family.toLowerCase())
-  const named = names ? faces.filter((face) => names.includes(face.family.toLowerCase())) : faces
+  const named = names ? faces.filter((face) => names.includes(face.family)) : faces
   if (!weight) return named
   const byFamily = new Map<string, KnownFace[]>()
   for (const face of named) {
-    const family = face.family.toLowerCase()
-    byFamily.set(family, [...(byFamily.get(family) ?? []), face])
+    byFamily.set(face.family, [...(byFamily.get(face.family) ?? []), face])
   }
   return [...byFamily.values()].flatMap((family) => {
     const weighted = family.filter(
