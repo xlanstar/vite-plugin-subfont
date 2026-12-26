@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { Browser, Page, Route } from 'playwright'
-import { baseURL as toBaseURL, relativeURL } from './css.js'
+import { baseURL as toBaseURL, decodePath, relativeURL } from './css.js'
 
 // Chromium loads every page of the build at each breakpoint and records the text it draws, by
 // font properties, and the @font-face rules it can draw it with.
@@ -115,10 +115,7 @@ async function serve(route: Route, outDir: string, baseURL: URL) {
   if (url.origin !== baseURL.origin || !url.pathname.startsWith(baseURL.pathname)) {
     return route.abort()
   }
-  const file = await resolveFile(
-    outDir,
-    decodeURIComponent(url.pathname.slice(baseURL.pathname.length)),
-  )
+  const file = await resolveFile(outDir, decodePath(url.pathname.slice(baseURL.pathname.length)))
   return route.fulfill(file ? { path: file } : { status: 404 })
 }
 

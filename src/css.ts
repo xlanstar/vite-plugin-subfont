@@ -17,10 +17,19 @@ const origin = 'http://vite-plugin-subfont.test'
 export const baseURL = (base: string) =>
   new URL(/^(\/|[a-z][a-z\d+.-]*:)/i.test(base) ? base : '/', origin)
 
+/** Decodes a URL's path, as it is when a % of it starts no escape. */
+export function decodePath(pathname: string) {
+  try {
+    return decodeURIComponent(pathname)
+  } catch {
+    return pathname
+  }
+}
+
 /** A font URL made relative to the base when it belongs to the build, like the scan's. */
 export function relativeURL(url: URL, base: URL) {
   const href = url.origin + url.pathname
-  return href.startsWith(base.href) ? decodeURIComponent(href.slice(base.href.length)) : href
+  return href.startsWith(base.href) ? decodePath(href.slice(base.href.length)) : href
 }
 
 /**

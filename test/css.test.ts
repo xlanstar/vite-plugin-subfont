@@ -29,6 +29,10 @@ describe('relativeURL', () => {
     )
   })
 
+  test('keeps the paths that are not well encoded as they are', () => {
+    expect(relativeURL(new URL('/docs/100%.woff2', base), base)).toBe('100%.woff2')
+  })
+
   test('keeps the other URLs whole', () => {
     expect(relativeURL(new URL('/other/a.woff2', base), base)).toBe(
       'http://vite-plugin-subfont.test/other/a.woff2',

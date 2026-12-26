@@ -212,4 +212,8 @@ describe('scan', () => {
     expect(result.faces.map((face) => face.url)).toEqual(['f.woff2'])
     expect(textIn(result, 'F')).toBe('ab')
   })
+
+  test('goes on when a page requests a URL that is not well encoded', async () => {
+    expect(await drawn('a<img src="/100%.png">')).toBe('a')
+  })
 })
