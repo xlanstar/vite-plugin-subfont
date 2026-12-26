@@ -27,6 +27,16 @@ const textIn = ({ texts }: Scan, family: string) =>
 const drawn = async (body: string, css = '', click?: string) =>
   textIn(await scanFiles({ 'index.html': html(body, `body{font-family:F}${css}`) }, { click }), 'F')
 
+/** The same for several pages, in one scan. */
+async function drawnEach(cases: { body: string; css?: string }[]) {
+  const pages = cases.map(({ body, css = '' }, i) => [
+    `${i}.html`,
+    html(body, `body{font-family:F${i}}${css}`),
+  ])
+  const result = await scanFiles(Object.fromEntries(pages))
+  return cases.map((_, i) => textIn(result, `F${i}`))
+}
+
 describe('resolveFile', () => {
   test('answers a path like a static file server', async () => {
     const dir = await folder({
@@ -134,17 +144,24 @@ describe('scan', () => {
   })
 
   test('adds the capitals small caps are drawn with when the font has none', async () => {
-    expect(await drawn('<p>ab</p>', 'p{font-variant:small-caps}')).toBe('ABab')
-    expect(await drawn('<p>ab</p>', 'p{font-variant-caps:all-petite-caps}')).toBe('ABab')
+    const variants = ['font-variant:small-caps', 'font-variant-caps:all-petite-caps']
+    expect(await drawnEach(variants.map((css) => ({ body: 'ab', css: `body{${css}}` })))).toEqual([
+      'ABab',
+      'ABab',
+    ])
   })
 
   test("changes the case like the text's language", async () => {
     const css = '.u{text-transform:uppercase}.l{text-transform:lowercase}'
-    expect(await drawn('<p class="u" lang="tr">i</p>', css)).toBe(sortedChars('iİ'))
-    expect(await drawn('<div lang="tr-TR"><p class="l">I</p></div>', css)).toBe(sortedChars('Iı'))
-    expect(await drawn('<p class="u" lang="el">ά</p>', css)).toBe(sortedChars('άΑ'))
-    // Not a language: like no lang.
-    expect(await drawn('<p class="u" lang="not_a lang">i</p>', css)).toBe(sortedChars('iI'))
+    expect(
+      await drawnEach([
+        { body: '<p class="u" lang="tr">i</p>', css },
+        { body: '<div lang="tr-TR"><p class="l">I</p></div>', css },
+        { body: '<p class="u" lang="el">ά</p>', css },
+        // Not a language: like no lang.
+        { body: '<p class="u" lang="not_a lang">i</p>', css },
+      ]),
+    ).toEqual(['iİ', 'Iı', 'άΑ', 'iI'].map(sortedChars))
   })
 
   test('reads the content of ::before and ::after', async () => {
@@ -154,39 +171,57 @@ describe('scan', () => {
   })
 
   test('keeps the characters of counters', async () => {
-    const css = (value: string) => `p::before{content:${value}}`
-    const digits = '0123456789'
-    expect(await drawn('<p></p>', css('"§" counter(a) ")"'))).toBe(sortedChars(`§)${digits}`))
-    expect(await drawn('<p></p>', css('counters(a, "-")'))).toBe(sortedChars(`-${digits}`))
-    expect(await drawn('<p></p>', css('counters(a, "/", upper-roman)'))).toBe(
-      sortedChars('/ivxlcdmIVXLCDM'),
-    )
-    // Inside a string, it is text.
-    expect(await drawn('<p></p>', css('"counter(a)"'))).toBe(sortedChars('counter(a)'))
+    const cases = {
+      '"§" counter(a) ")"': '§)0123456789',
+      'counters(a, "-")': '-0123456789',
+      'counters(a, "/", upper-roman)': '/ivxlcdmIVXLCDM',
+      // Inside a string, it is text.
+      '"counter(a)"': 'counter(a)',
+    }
+    expect(
+      await drawnEach(
+        Object.keys(cases).map((content) => ({
+          body: '<p></p>',
+          css: `p::before{content:${content}}`,
+        })),
+      ),
+    ).toEqual(Object.values(cases).map(sortedChars))
   })
 
   test('keeps the quotes of the language, or those of `quotes`', async () => {
-    const quotes = (lang: string, css = '') => drawn(`<div lang="${lang}"><q></q></div>`, css)
-    expect(await quotes('en')).toBe(sortedChars('“”‘’'))
-    expect(await quotes('de-CH')).toBe(sortedChars('„“‚‘'))
-    expect(await quotes('fr')).toBe(sortedChars('«»‹›'))
-    expect(await quotes('zh-Hant')).toBe(sortedChars('「」『』'))
-    expect(await quotes('en', 'q{quotes:"<" ">"}')).toBe('<>')
-    expect(await quotes('en', 'q{quotes:none}')).toBe('')
+    const quotes: [lang: string, expected: string, css?: string][] = [
+      ['en', '“”‘’'],
+      ['de-CH', '„“‚‘'],
+      ['fr', '«»‹›'],
+      ['zh-Hant', '「」『』'],
+      ['en', '<>', 'q{quotes:"<" ">"}'],
+      ['en', '', 'q{quotes:none}'],
+    ]
+    expect(
+      await drawnEach(
+        quotes.map(([lang, , css]) => ({ body: `<div lang="${lang}"><q></q></div>`, css })),
+      ),
+    ).toEqual(quotes.map(([, expected]) => sortedChars(expected)))
   })
 
-  test.for([
-    ['disc', '•'],
-    ['decimal', '0123456789.'],
-    ['none', ''],
-    ['"–"', '–'],
-    ['upper-roman', 'ivxlcdmIVXLCDM.'],
-    ['lower-greek', 'αβγδεζηθικλμνξοπρστυφχψω.'],
-    ['lower-alpha', 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.'],
-  ])('keeps the characters of %s markers', async ([type, expected]) => {
-    expect(await drawn('<ul><li></li></ul>', `li{list-style-type:${type}}`)).toBe(
-      sortedChars(expected),
-    )
+  test('keeps the characters of list markers', async () => {
+    const markers = {
+      disc: '•',
+      decimal: '0123456789.',
+      none: '',
+      '"–"': '–',
+      'upper-roman': 'ivxlcdmIVXLCDM.',
+      'lower-greek': 'αβγδεζηθικλμνξοπρστυφχψω.',
+      'lower-alpha': 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.',
+    }
+    expect(
+      await drawnEach(
+        Object.keys(markers).map((type) => ({
+          body: '<ul><li></li></ul>',
+          css: `li{list-style-type:${type}}`,
+        })),
+      ),
+    ).toEqual(Object.values(markers).map(sortedChars))
   })
 
   test('reads the content of ::marker', async () => {
@@ -209,16 +244,19 @@ describe('scan', () => {
     expect(await drawn(body, 'select{font-family:F}')).toBe('abd')
   })
 
-  test('adds the ellipsis of cut text', async () => {
-    expect(await drawn('<p>a</p>', 'p{text-overflow:ellipsis}')).toBe(sortedChars('a….'))
-    const clamp = 'p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}'
-    expect(await drawn('<p>a</p>', clamp)).toBe(sortedChars('a….'))
-  })
-
-  test('adds the hyphens words are broken with', async () => {
-    expect(await drawn('<p>a</p>', 'p{hyphens:auto}')).toBe(sortedChars('a‐-'))
-    expect(await drawn('a&shy;b')).toBe(sortedChars('a\u00adb‐-'))
-    expect(await drawn('<p>a&shy;b</p>', 'p{hyphens:none}')).toBe(sortedChars('a\u00adb'))
+  test('adds the ellipsis of cut text, and the hyphens words are broken with', async () => {
+    expect(
+      await drawnEach([
+        { body: '<p>a</p>', css: 'p{text-overflow:ellipsis}' },
+        {
+          body: '<p>a</p>',
+          css: 'p{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}',
+        },
+        { body: '<p>a</p>', css: 'p{hyphens:auto}' },
+        { body: 'a&shy;b' },
+        { body: 'a&shy;b', css: 'body{hyphens:none}' },
+      ]),
+    ).toEqual(['a….', 'a….', 'a‐-', 'a\u00adb‐-', 'a\u00adb'].map(sortedChars))
   })
 
   test('records the text drawn on canvases, with its font', async () => {
