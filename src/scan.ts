@@ -267,7 +267,13 @@ function collectFaces(): Face[] {
       } else if (rule instanceof CSSGroupingRule) walk(rule.cssRules, base)
     }
   }
-  for (const sheet of document.styleSheets) walk(sheet.cssRules, sheet.href ?? document.baseURI)
+  for (const sheet of document.styleSheets) {
+    try {
+      walk(sheet.cssRules, sheet.href ?? document.baseURI)
+    } catch {
+      // From another origin, which the scan doesn't load.
+    }
+  }
   return faces
 }
 
@@ -285,6 +291,12 @@ function breakpoints() {
       if (rule instanceof CSSGroupingRule) walk(rule.cssRules)
     }
   }
-  for (const sheet of document.styleSheets) walk(sheet.cssRules)
+  for (const sheet of document.styleSheets) {
+    try {
+      walk(sheet.cssRules)
+    } catch {
+      // From another origin, see collectFaces.
+    }
+  }
   return [...widths].sort((a, b) => a - b)
 }

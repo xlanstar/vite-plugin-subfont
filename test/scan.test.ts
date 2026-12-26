@@ -202,4 +202,14 @@ describe('scan', () => {
       unicodeRange: '',
     })
   })
+
+  test('goes on without the stylesheets of other origins', async () => {
+    const link = '<link rel="stylesheet" href="https://fonts.test/css2?family=Inter">'
+    const css =
+      '@font-face{font-family:F;src:url(f.woff2)}body{font-family:F}' +
+      'i{display:none}@media (width:700px){i{display:inline}}'
+    const result = await scanFiles({ 'index.html': link + html('a<i>b</i>', css) })
+    expect(result.faces.map((face) => face.url)).toEqual(['f.woff2'])
+    expect(textIn(result, 'F')).toBe('ab')
+  })
 })
