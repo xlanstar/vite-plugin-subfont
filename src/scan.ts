@@ -271,40 +271,51 @@ function collectFaces(): Face[] {
           // Inlined fonts are only told apart from the others.
           url: protocol === 'data:' ? 'data:' : origin + pathname,
         })
+      } else if (rule instanceof CSSImportRule) {
+        if (rule.styleSheet) walkSheet(rule.styleSheet, base)
       } else if (rule instanceof CSSGroupingRule) walk(rule.cssRules, base)
     }
   }
-  for (const sheet of document.styleSheets) {
+  const walkSheet = (sheet: CSSStyleSheet, base: string) => {
     try {
-      walk(sheet.cssRules, sheet.href ?? document.baseURI)
+      walk(sheet.cssRules, sheet.href ?? base)
     } catch {
       // From another origin, which the scan doesn't load.
     }
   }
+  for (const sheet of document.styleSheets) walkSheet(sheet, document.baseURI)
   return faces
 }
 
 /** Widths on both sides of every width media query, plus a phone and a wide screen. */
 function breakpoints() {
   const widths = new Set([320, 1920])
-  const walk = (rules: CSSRuleList) => {
-    for (const rule of rules) {
-      if (rule instanceof CSSMediaRule && rule.conditionText.includes('width')) {
-        for (const [, n, unit] of rule.conditionText.matchAll(/([\d.]+)(px|r?em)/g)) {
-          const px = Math.ceil(Number(n) * (unit === 'px' ? 1 : 16))
-          widths.add(px - 1).add(px)
-        }
-      }
-      if (rule instanceof CSSGroupingRule) walk(rule.cssRules)
+  const add = (condition: string) => {
+    if (!condition.includes('width')) return
+    for (const [, n, unit] of condition.matchAll(/([\d.]+)(px|r?em)/g)) {
+      const px = Math.ceil(Number(n) * (unit === 'px' ? 1 : 16))
+      widths.add(px - 1).add(px)
     }
   }
-  for (const sheet of document.styleSheets) {
+  const walk = (rules: CSSRuleList) => {
+    for (const rule of rules) {
+      if (rule instanceof CSSMediaRule) add(rule.conditionText)
+      if (rule instanceof CSSImportRule) {
+        add(rule.media.mediaText)
+        if (rule.styleSheet) walkSheet(rule.styleSheet)
+      }
+      // Style rules too, for the media queries nested in them.
+      if (rule instanceof CSSGroupingRule || rule instanceof CSSStyleRule) walk(rule.cssRules)
+    }
+  }
+  const walkSheet = (sheet: CSSStyleSheet) => {
     try {
       walk(sheet.cssRules)
     } catch {
       // From another origin, see collectFaces.
     }
   }
+  for (const sheet of document.styleSheets) walkSheet(sheet)
   // Above the widest too, when it is wider than the wide screen.
   const widest = Math.max(...widths)
   if (widest > 1920) widths.add(widest + 1)

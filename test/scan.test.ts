@@ -104,6 +104,23 @@ describe('scan', () => {
     expect(await drawn(body, css)).toBe('abcd')
   })
 
+  test('scans the media queries nested in style rules, and those of @imports', async () => {
+    const result = await scanFiles({
+      'index.html':
+        '<link rel="stylesheet" href="/css/a.css">' +
+        html(
+          '<i class="a">a</i><i class="b">b</i><i class="c">c</i>',
+          'body{font-family:F}i{display:none;&.a{@media (width:700px){display:inline}}}',
+        ),
+      'css/a.css': '@import "./b.css";@import "./c.css" (width:900px);',
+      'css/b.css':
+        '@font-face{font-family:F;src:url(f.woff2)}@media (width:800px){.b{display:inline!important}}',
+      'css/c.css': '.c{display:inline!important}',
+    })
+    expect(textIn(result, 'F')).toBe('abc')
+    expect(result.faces.map((face) => face.url)).toEqual(['css/f.woff2'])
+  })
+
   test('scans above the widest media query, on screens wider than 1920px', async () => {
     const css = 'i{display:none}@media (max-width:2000px){b{display:none}i{display:inline}}'
     expect(await drawn('<i>a</i><b>b</b>', css)).toBe('ab')
