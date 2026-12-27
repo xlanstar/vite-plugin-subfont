@@ -718,7 +718,8 @@ async function writeSubset(
   const variationAxes = used ? narrowedAxes(used.axes, font) : {}
   // Chrome rejects a font without characters, should a dropped file's subset stay in a rule
   // (one that lists it after another url()).
-  const chars = used ? used.chars : [Math.min(...font.unicodes)]
+  const first = font.unicodes.size ? Math.min(...font.unicodes) : 0x20
+  const chars = used ? used.chars : [first]
   const output = await subsetFont(buffer, String.fromCodePoint(...chars), {
     variationAxes,
     keepFeatures: [...defaultFeatures, ...(used?.features ?? [])],

@@ -1,5 +1,6 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
+import subsetFont from 'subset-font'
 import { describe, expect, test } from 'vitest'
 import type { Face } from '../dist/scan.js'
 import { type SubsetOptions, featureTags, subset } from '../dist/subset.js'
@@ -517,6 +518,17 @@ describe('subset, writing the files', () => {
     expect(ranges.every(([from], i) => !i || from > ranges[i - 1][1] + 1)).toBe(true)
     expect(drop).toBe(false)
     expect(summary).toMatch(/^ {2}a\.woff2 {2}[\d.]+ KiB → [\d.]+ KiB {2}\(2 chars, wght 500\)$/)
+  })
+
+  test('drops a font without characters', async () => {
+    const empty = await subsetFont(await fs.readFile(fontFile(latin)), '', { notdefOutline: true })
+    expect(charsOf(await openFont(empty))).toBe('')
+    const { kept } = await run({
+      fonts: { 'a.woff2': latin, 'empty.woff2': empty },
+      faces: [face('a.woff2'), face('empty.woff2')],
+      texts: [[{}, 'a']],
+    })
+    expect(kept).toEqual({ 'a.woff2': 'a', 'empty.woff2': '(dropped)' })
   })
 
   test('says a font that draws nothing is only a fallback, with `fallback`', async () => {
