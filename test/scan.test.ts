@@ -2,17 +2,17 @@ import path from 'node:path'
 import { chromium } from 'playwright'
 import { describe, expect, test } from 'vitest'
 import { type FontProps, resolveFile, scan } from '../dist/scan.js'
-import { folder, sortedChars } from './helpers.js'
+import { folder, sortedChars, withFolder } from './helpers.js'
 
 // Scans small builds, written to temporary folders.
 
 const html = (body: string, css = '') =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><style>${css}</style></head><body>${body}</body></html>`
 
-const scanFiles = async (
+const scanFiles = (
   files: Record<string, string>,
   { base = '/', click }: { base?: string; click?: string } = {},
-) => scan(await folder(files), base, click)
+) => withFolder(files, (dir) => scan(dir, base, click))
 
 type Scan = Awaited<ReturnType<typeof scan>>
 /** The characters drawn in a font-family, sorted, without spaces. */
@@ -37,6 +37,17 @@ async function drawnEach(cases: { body: string; css?: string }[], family: 'F' | 
   ])
   const result = await scanFiles(Object.fromEntries(pages))
   return cases.map((_, i) => textIn(result, `${family}${i}`))
+}
+
+/**
+ * The same for cases with style rules only, in one page: each in an element of its own font, whose
+ * rule theirs are nested in.
+ */
+async function drawnTogether(cases: { body: string; css?: string }[]) {
+  const bodies = cases.map(({ body }, i) => `<div class="c${i}">${body}</div>`)
+  const rules = cases.map(({ css = '' }, i) => `.c${i}{font-family:F${i};${css}}`)
+  const result = await scanFiles({ 'index.html': html(bodies.join(''), rules.join('')) })
+  return cases.map((_, i) => textIn(result, `F${i}`))
 }
 
 describe('resolveFile', () => {
@@ -67,7 +78,8 @@ describe('resolveFile', () => {
   })
 })
 
-describe('scan', () => {
+// Mostly waiting for the network of each page to be idle.
+describe.concurrent('scan', () => {
   test('records the font properties of the text', async () => {
     const [{ texts }] = await scanFiles({
       'index.html': html(
@@ -325,7 +337,7 @@ describe('scan', () => {
       '"/" "url(b)" / "c"': '/url(b)',
     }
     expect(
-      await drawnEach(
+      await drawnTogether(
         Object.keys(cases).map((content) => ({
           body: '<p></p>',
           css: `p::before{content:${content}}`,
@@ -349,7 +361,7 @@ describe('scan', () => {
       '"counter(a)"': 'counter(a)',
     }
     expect(
-      await drawnEach(
+      await drawnTogether(
         Object.keys(cases).map((content) => ({
           body: '<p></p>',
           css: `p::before{content:${content}}`,
@@ -368,7 +380,7 @@ describe('scan', () => {
       ['en', '', 'q{quotes:none}'],
     ]
     expect(
-      await drawnEach(
+      await drawnTogether(
         quotes.map(([lang, , css]) => ({ body: `<div lang="${lang}"><q></q></div>`, css })),
       ),
     ).toEqual(quotes.map(([, expected]) => sortedChars(expected)))
@@ -390,7 +402,7 @@ describe('scan', () => {
       'lower-alpha': 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.',
     }
     expect(
-      await drawnEach(
+      await drawnTogether(
         Object.keys(markers).map((type) => ({
           body: '<ul><li></li></ul>',
           css: `li{list-style-type:${type}}`,
@@ -419,7 +431,7 @@ describe('scan', () => {
       css: `li{list-style-type:${type}}`,
     }))
     const suffixes = ['、', '、', '、', '、', '、', '.']
-    expect(await drawnEach([...counters, ...markers])).toEqual(
+    expect(await drawnTogether([...counters, ...markers])).toEqual(
       [
         ...Object.values(styles),
         ...Object.values(styles).map((chars, i) => chars + suffixes[i]),
@@ -557,7 +569,7 @@ describe('scan', () => {
       ['<input type="password" placeholder="ab">', 'ab•'],
     ]
     const css = 'input{font-family:inherit}'
-    expect(await drawnEach(cases.map(([body]) => ({ body, css })))).toEqual(
+    expect(await drawnTogether(cases.map(([body]) => ({ body, css })))).toEqual(
       cases.map(([, expected]) => sortedChars(expected)),
     )
   })

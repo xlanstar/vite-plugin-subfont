@@ -17,16 +17,39 @@ export const fontFile = (name: string) =>
     `@fontsource-variable/${name.startsWith('inter') ? 'inter' : 'source-serif-4'}/files/${name}.woff2`,
   )
 
-/** Writes files to a new folder, removed when the test finishes, and returns its path. */
-export async function folder(files: Record<string, string | Buffer> = {}) {
-  // Resolved, as macOS's temporary folder is a link.
-  const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'subfont-')))
+type Files = Record<string, string | Buffer>
+
+/**
+ * Writes files to a new folder, removed when the test finishes, and returns its path. Not for
+ * concurrent tests, as vitest may take another one as the current test: they use withFolder.
+ */
+export async function folder(files: Files = {}) {
+  const dir = await temporaryFolder()
   onTestFinished(() => fs.rm(dir, { recursive: true, force: true }))
+  await writeFiles(dir, files)
+  return dir
+}
+
+/** Calls `use` with a new folder of files, removed once it is done. */
+export async function withFolder<T>(files: Files, use: (dir: string) => Promise<T>) {
+  const dir = await temporaryFolder()
+  try {
+    await writeFiles(dir, files)
+    return await use(dir)
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true })
+  }
+}
+
+/** Resolved, as macOS's temporary folder is a link. */
+const temporaryFolder = async () =>
+  fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'subfont-')))
+
+async function writeFiles(dir: string, files: Files) {
   for (const [name, content] of Object.entries(files)) {
     await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true })
     await fs.writeFile(path.join(dir, name), content)
   }
-  return dir
 }
 
 export const openFont = async (buffer: Buffer) =>
