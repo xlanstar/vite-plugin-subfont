@@ -2,13 +2,17 @@ import { defineConfig } from 'vite'
 import subfont from '../../dist/index.js'
 
 // FIXTURE_MISSING adds a glob that matches no file, FIXTURE_MISSING_FAMILY a family no
-// @font-face rule has.
+// @font-face rule has, which only fails once the app is built: in its own outDir, as the tests
+// inspect dist.
 export default defineConfig({
   // Not the default, the repository's node_modules/.vite, which the other fixtures use: the
   // plugin empties its folder in it, and vitest builds them at once.
   cacheDir: '.vite',
   // Keeps every subset a file, to inspect.
-  build: { assetsInlineLimit: 0 },
+  build: {
+    outDir: process.env.FIXTURE_MISSING_FAMILY ? 'dist-missing-family' : 'dist',
+    assetsInlineLimit: 0,
+  },
   plugins: [
     subfont({
       scan: false,

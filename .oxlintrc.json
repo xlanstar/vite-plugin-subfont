@@ -1,5 +1,10 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
   "plugins": ["typescript", "oxc", "node", "vitest"],
-  "ignorePatterns": ["dist", "test/fixture/dist*", "test/fixture-manual/dist"]
+  "ignorePatterns": [
+    "dist",
+    "test/fixture/dist*",
+    "test/fixture-include/dist*",
+    "test/fixture-manual/dist"
+  ]
 }

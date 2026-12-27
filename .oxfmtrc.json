@@ -6,7 +6,7 @@
     "dist",
     "test/fixture/dist*",
     "test/fixture-manual/dist",
-    "test/fixture-include/dist",
+    "test/fixture-include/dist*",
     "CHANGELOG.md"
   ]
 }
