@@ -365,7 +365,10 @@ function attribute(texts: Texts, known: KnownFace[], files: Map<string, FontFile
       // Downloaded for this character but without it: dropped, unless they draw another.
       for (const { url } of missed) usageOf(usage, url)
       for (const face of drawing) {
-        addDrawn(usageOf(usage, face.url), cp, face, files.get(face.url)!.font, fontProps)
+        const { font } = files.get(face.url)!
+        for (const drawn of glyphsFor(face, font, cp)) {
+          addDrawn(usageOf(usage, face.url), drawn, face, font, fontProps)
+        }
       }
     }
   }
@@ -448,9 +451,7 @@ function include({ texts, features }: Extra, faces: KnownFace[], files: Map<stri
   for (const { chars, families, weight } of texts) {
     for (const face of entryFaces(faces, families, weight)) {
       const { font } = files.get(face.url)!
-      const kept = [...chars].filter(
-        (cp) => cp >= 0x20 && covers(face, cp) && font.unicodes.has(cp),
-      )
+      const kept = [...chars].flatMap((cp) => (cp < 0x20 ? [] : glyphsFor(face, font, cp)))
       if (!kept.length) continue
       const used = usageOf(usage, face.url)
       for (const cp of kept) used.chars.add(cp)
@@ -520,10 +521,12 @@ function reportUndrawn(
   faces: KnownFace[],
   fileOf: (url: string) => FontFile | undefined,
 ) {
-  const draws = (face: KnownFace, cp: number) =>
-    covers(face, cp) && (fileOf(face.url)?.font.unicodes.has(cp) ?? true)
+  const mayDraw = (face: KnownFace, cp: number) => {
+    const file = fileOf(face.url)
+    return file ? glyphsFor(face, file.font, cp).length > 0 : covers(face, cp)
+  }
   const drawn = (cp: number, candidates: KnownFace[]) =>
-    cp < 0x20 || unrendered.test(String.fromCodePoint(cp)) || candidates.some((f) => draws(f, cp))
+    cp < 0x20 || unrendered.test(String.fromCodePoint(cp)) || candidates.some((f) => mayDraw(f, cp))
   const byFamily = new Map<string, Set<number>>()
   for (const [key, chars] of picks) {
     const family = (JSON.parse(key) as FontProps)[0]
@@ -583,7 +586,26 @@ const covers = (face: KnownFace, cp: number) =>
   face.ranges.some(([from, to]) => from <= cp && cp <= to)
 
 const draws = (face: KnownFace, files: Map<string, FontFile>, cp: number) =>
-  covers(face, cp) && files.get(face.url)!.font.unicodes.has(cp)
+  glyphsFor(face, files.get(face.url)!.font, cp).length > 0
+
+/**
+ * The characters whose glyphs a face draws one with, if it can: the character itself or, when its
+ * font lacks it, its base letter and marks, composed as far as the font can, like õ and an acute
+ * for ṍ. Only in the scripts whose letters HarfBuzz takes apart without exceptions.
+ */
+function glyphsFor(face: KnownFace, { unicodes }: Font, cp: number) {
+  if (!covers(face, cp)) return []
+  if (unicodes.has(cp)) return [cp]
+  const char = String.fromCodePoint(cp)
+  if (!/[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]/u.test(char)) return []
+  const parts = [...char.normalize('NFD')]
+  for (let count = parts.length; count > 0; count--) {
+    const base = parts.slice(0, count).join('').normalize('NFC')
+    const cps = [...base, ...parts.slice(count)].map((part) => part.codePointAt(0)!)
+    if (cps.every((part) => covers(face, part) && unicodes.has(part))) return cps
+  }
+  return []
+}
 
 /**
  * A family's faces the browser matches to font properties (the width, then the style, then the

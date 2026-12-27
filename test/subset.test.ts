@@ -10,6 +10,7 @@ import { axesOf, charsOf, folder, fontFile, fontProps, openFont } from './helper
 
 const latin = 'inter-latin-wght-normal'
 const cyrillic = 'inter-cyrillic-wght-normal'
+const vietnamese = 'inter-vietnamese-wght-normal'
 const serifOpsz = 'source-serif-4-latin-opsz-normal'
 
 const face = (url: string, descriptors: Partial<Face> = {}): Face => ({
@@ -367,6 +368,28 @@ describe('subset, attributing text to faces', () => {
     })
   }, 5000)
 
+  // As measured in Chromium: the font draws ẽ with e and a tilde rather than leave it to the next.
+  test('keeps the parts of a letter the font only has in parts', async () => {
+    const drawn = async (unicodeRange: string, text: string) => {
+      const { kept, warnings } = await run({
+        fonts: { 'a.woff2': latin, 'next.woff2': vietnamese },
+        faces: [face('a.woff2', { unicodeRange }), face('next.woff2', { family: 'G' })],
+        texts: [[{ family: 'F, G' }, text]],
+      })
+      expect(warnings).toEqual([])
+      return kept
+    }
+    expect(await drawn('', '\u1ebd')).toEqual({ 'a.woff2': 'e\u0303' })
+    // As few as it can: õ is in the font.
+    expect(await drawn('', '\u1e4d')).toEqual({ 'a.woff2': 'õ\u0301' })
+    // The rule must cover the letter and its parts.
+    expect(await drawn('U+0-FF, U+303', '\u1ebd')).toEqual({ 'next.woff2': '\u1ebd' })
+    expect(await drawn('U+0-FF, U+1EBD', '\u1ebd')).toEqual({
+      'a.woff2': '(dropped)',
+      'next.woff2': '\u1ebd',
+    })
+  })
+
   test('leaves alone the fonts that are not used', async () => {
     const { results } = await run({
       fonts: { 'a.woff2': latin, 'b.woff2': cyrillic },
@@ -613,6 +636,19 @@ describe('subset, reporting the characters no font has', () => {
 })
 
 describe('subset, keeping the characters of include', () => {
+  test('keeps the parts of the letters a font only has in parts', async () => {
+    const { kept, infos } = await run({
+      fonts: { 'a.woff2': latin },
+      extra: {
+        texts: [{ chars: new Set([0x1ebd]) }],
+        faces: [face('a.woff2')],
+        features: [],
+      },
+    })
+    expect(kept).toEqual({ 'a.woff2': 'e\u0303' })
+    expect(infos).toEqual([])
+  })
+
   test('adds them to those drawn, with the axes they widen', async () => {
     const { kept, axes } = await run({
       fonts: { 'a.woff2': latin, 'b.woff2': serifOpsz },
