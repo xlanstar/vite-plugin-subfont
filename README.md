@@ -194,10 +194,10 @@ Vite then emits the font with a hashed name and the plugin subsets it, while
    parts of, like ẽ as e and a combining tilde, is drawn with these, so they are kept, as is the
    composed letter for text that has the parts. When rules with different descriptors match equally
    well (such as `font-weight: 300 500` and `400 700` at 450), each keeps the character, as
-   browsers may take either. A face whose `unicode-range` covers a character its file lacks is still downloaded by browsers; when its file draws no
-   character at all, its `@font-face` rules are removed, unless that would make the browser draw
-   the text with another face of the family (one of another weight or style), in which case it is
-   subset to (almost) nothing. The characters of `include` and `text` are then added to every face
+   browsers may take either. A face whose `unicode-range` covers a character its file lacks is
+   still downloaded by browsers; when its file draws no character at all, its `@font-face` rules
+   are removed, unless that would make the browser draw the text with another face of the family
+   (one of another weight or style), in which case it is subset to (almost) nothing. The characters of `include` and `text` are then added to every face
    whose file has them.
 3. **Subset.** Each font keeps only its characters; its `wght`, `wdth` and `opsz` axes are
    narrowed to the values used (`opsz` follows the font size under `font-optical-sizing: auto`;
