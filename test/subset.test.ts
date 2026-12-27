@@ -2,7 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import subsetFont from 'subset-font'
 import { describe, expect, test } from 'vitest'
-import type { Face } from '../dist/scan.js'
+import type { Face, PageGroup } from '../dist/scan.js'
 import { type SubsetOptions, featureTags, subset } from '../dist/subset.js'
 import { axesOf, charsOf, folder, fontFile, fontProps, openFont } from './helpers.js'
 
@@ -25,19 +25,28 @@ const face = (url: string, descriptors: Partial<Face> = {}): Face => ({
 
 type Props = NonNullable<Parameters<typeof fontProps>[0]>
 
+/** Pages with some faces, and the texts they draw with some font properties. */
+interface Pages {
+  faces?: Face[]
+  texts?: [Props, string][]
+}
+
 /**
- * Subsets `fonts`, the font (or its name in devDependencies) each URL of the faces has, for the `texts` drawn
- * with some font properties. Returns the characters and axes each URL keeps, the messages, and
- * the results.
+ * Subsets `fonts`, the font (or its name in devDependencies) each URL of the faces has, for the
+ * texts of the `groups` of pages, or of a single one. Returns the characters and axes each URL
+ * keeps, the messages, and the results.
  */
 async function run({
   fonts,
-  texts = [],
+  faces,
+  texts,
+  groups = [{ faces, texts }],
   ...options
 }: {
   fonts: Record<string, string | Buffer>
-  texts?: [Props, string][]
-} & Partial<Omit<SubsetOptions, 'texts'>>) {
+  groups?: Pages[]
+} & Pages &
+  Partial<Omit<SubsetOptions, 'groups'>>) {
   const root = await folder({ 'out/.keep': '', 'subsets/.keep': '' })
   const sources = new Map<string, string[]>()
   for (const [url, font] of Object.entries(fonts)) {
@@ -49,8 +58,10 @@ async function run({
   const warnings: string[] = []
   const infos: string[] = []
   const results = await subset({
-    faces: [],
-    texts: new Map(texts.map(([props, text]) => [fontProps(props), new Set(text)])),
+    groups: groups.map(({ faces = [], texts = [] }): PageGroup => ({
+      faces,
+      texts: new Map(texts.map(([props, text]) => [fontProps(props), new Set(text)])),
+    })),
     extra: { texts: [], faces: [], features: [] },
     sources,
     outDir: path.join(root, 'out'),
@@ -410,6 +421,48 @@ describe('subset, attributing text to faces', () => {
     expect(await drawn('e\u0301é')).toEqual({ kept: 'eé\u0301', messages: [] })
   })
 
+  // Page a has no bold face, so the browser makes its text bold itself.
+  test('attributes the text of each page with its own faces', async () => {
+    const regular = face('regular.woff2', { weight: '400' })
+    const { kept } = await run({
+      fonts: { 'regular.woff2': latin, 'bold.woff2': serifOpsz },
+      groups: [
+        { faces: [regular], texts: [[{ weight: '700' }, 'x']] },
+        {
+          faces: [regular, face('bold.woff2', { weight: '700' })],
+          texts: [
+            [{ weight: '400' }, 'y'],
+            [{ weight: '700' }, 'z'],
+          ],
+        },
+      ],
+    })
+    expect(kept).toEqual({ 'regular.woff2': 'xy', 'bold.woff2': 'z' })
+  })
+
+  test('drops a font only if no page would draw its text with another', async () => {
+    const regular = face('regular.woff2', { weight: '400' })
+    const bold = face('bold.woff2', { weight: '700', unicodeRange: 'U+4E00-9FFF' })
+    const text = (char: string): [Props, string][] => [[{ weight: '700' }, char]]
+    // Downloaded by the first page, for a character it lacks.
+    const dropping = { faces: [bold], texts: text('中') }
+    const keptWith = async (group: Pages) =>
+      (
+        await run({
+          fonts: { 'regular.woff2': latin, 'bold.woff2': serifOpsz },
+          groups: [dropping, group],
+        })
+      ).kept
+    expect(await keptWith({ faces: [regular], texts: text('a') })).toEqual({
+      'regular.woff2': 'a',
+      'bold.woff2': '(dropped)',
+    })
+    // Without the bold face, it would draw its text with the regular one.
+    expect(await keptWith({ faces: [regular, bold], texts: text('a') })).toEqual({
+      'bold.woff2': '',
+    })
+  })
+
   test('leaves alone the fonts that are not used', async () => {
     const { results } = await run({
       fonts: { 'a.woff2': latin, 'b.woff2': cyrillic },
@@ -604,6 +657,19 @@ describe('subset, reporting the characters no font has', () => {
         '  F, serif: 中 U+E000',
     ])
     expect(infos).toEqual([])
+  })
+
+  test("once by font-family for all pages, but with each page's own faces", async () => {
+    const { warnings } = await run({
+      fonts: { 'a.woff2': latin, 'b.woff2': cyrillic },
+      groups: [
+        { faces: [face('a.woff2')], texts: [[{}, 'aЖ中']] },
+        { faces: [face('a.woff2'), face('b.woff2')], texts: [[{ weight: '700' }, 'aЯ文']] },
+        // Has no web font for it.
+        { faces: [], texts: [[{}, '字']] },
+      ],
+    })
+    expect(warnings).toEqual([expect.stringMatching(/system font:\n {2}F: Ж 中 文$/)])
   })
 
   test('counts those of the fonts the build does not emit', async () => {

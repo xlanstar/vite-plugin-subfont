@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { IncludedText } from './include.js'
-import type { Face, FontProps, Texts } from './scan.js'
+import type { Face, FontProps, PageGroup, Texts } from './scan.js'
 
 // Attributes each character to the font file the browser draws it with, then subsets each file
 // to its characters, the axis values it is drawn at and the features it needs. A file that draws
@@ -75,15 +75,14 @@ export interface Subset {
 /** Characters to keep in the faces that can draw them, not knowing all their font properties. */
 export interface Extra {
   texts: IncludedText[]
-  /** The faces to keep them in, beside the scanned ones. */
+  /** The faces to keep them in: those of every page and of the built CSS. */
   faces: Face[]
   /** The features the CSS turns on anywhere. */
   features: string[]
 }
 
 export interface SubsetOptions {
-  faces: Face[]
-  texts: Texts
+  groups: PageGroup[]
   extra: Extra
   /** Emitted font (relative to the base, like `assets/…`) → its source paths. */
   sources: Map<string, string[]>
@@ -127,12 +126,16 @@ interface FileUsage {
   axes: Map<string, Set<number> | null>
 }
 type Usage = Map<string, FileUsage>
+/** A group of pages, with the faces whose files are read. */
+interface KnownGroup {
+  known: KnownFace[]
+  texts: Texts
+}
 /** Per texts key: the URLs of the font files that may draw each character, joined; empty for none. */
 type Picks = Map<string, Map<number, string>>
 
 export async function subset({
-  faces,
-  texts,
+  groups,
   extra,
   sources,
   outDir,
@@ -150,23 +153,19 @@ export async function subset({
       .map((source) => path.basename(source))
       .find((name) => names.get(name)!.size > 1)
 
-  const allFaces = [...faces, ...extra.faces]
+  const allFaces = [...groups.flatMap((group) => group.faces), ...extra.faces]
   const files = await loadFonts(allFaces, (url) => sources.get(url)?.[0])
   // Fonts the build doesn't emit, like those in public/: never subset, only checked for the
   // characters no font has.
   const others = await loadFonts(allFaces, (url) =>
     sources.has(url) || /^[a-z][a-z\d+.-]*:/i.test(url) ? undefined : path.join(outDir, url),
   )
-  const known = parseFaces(faces).filter((face) => files.has(face.url))
-  const attributed = attribute(texts, known, files)
-  const included = include(
-    extra,
-    parseFaces(extra.faces).filter((face) => files.has(face.url)),
-    files,
-  )
+  const readFaces = (faces: Face[]) => parseFaces(faces).filter((face) => files.has(face.url))
+  const knownGroups = groups.map(({ faces, texts }) => ({ known: readFaces(faces), texts }))
+  const attributed = attributeGroups(knownGroups, files)
+  const included = include(extra, readFaces(extra.faces), files)
   const { usage, dropped } = dropUndrawn(
-    texts,
-    known,
+    knownGroups,
     files,
     attributed,
     (url) => !sharedName(url) && !included.has(url),
@@ -174,9 +173,8 @@ export async function subset({
   addUsage(usage, included)
 
   const undrawn = reportUndrawn(
-    attributed.picks,
+    groups.map(({ faces }, i) => ({ faces: parseFaces(faces), picks: attributed.picks[i] })),
     extra,
-    parseFaces(allFaces),
     (url) => files.get(url) ?? others.get(url),
   )
   if (undrawn.scanned) warn(undrawn.scanned)
@@ -344,6 +342,17 @@ function parseFontProps(key: string) {
   return { props, features, axisValue }
 }
 
+/** Attributes the text of each group with its own faces: the usage of all, and each one's picks. */
+function attributeGroups(groups: KnownGroup[], files: Map<string, FontFile>) {
+  const usage: Usage = new Map()
+  const picks = groups.map(({ known, texts }) => {
+    const attributed = attribute(texts, known, files)
+    addUsage(usage, attributed.usage)
+    return attributed.picks
+  })
+  return { usage, picks }
+}
+
 /**
  * Attributes each character to the font file drawing it, or to each that may, with the features
  * and axis values it is drawn with.
@@ -398,14 +407,14 @@ function addDrawn(
 /**
  * Drops the files only downloaded for characters they lack: without their faces, the browser
  * falls back as before, unless they were the only faces of their style or weight, as it then
- * turns to the family's others. One of each such group is kept, with no characters.
+ * turns to the family's others. One of each such group is kept, with no characters. Their rules
+ * are removed from every page, so this holds for each group of pages.
  * Returns the files dropped and the usage without them.
  */
 function dropUndrawn(
-  texts: Texts,
-  known: KnownFace[],
+  groups: KnownGroup[],
   files: Map<string, FontFile>,
-  { usage, picks }: { usage: Usage; picks: Picks },
+  { usage, picks }: { usage: Usage; picks: Picks[] },
   droppable: (url: string) => boolean,
 ) {
   const dropped = new Set(
@@ -413,15 +422,22 @@ function dropUndrawn(
   )
   // Each pass keeps at least one more file, or is the last.
   while (dropped.size) {
-    const left = known.filter((face) => !dropped.has(face.url))
-    const without = attribute(texts, left, files)
-    const needed = movedCharacters(picks, without.picks).flatMap(({ props, cp }) =>
-      props.families
-        // The families that may have drawn it without the faces dropped.
-        .filter((family) => left.some((face) => face.family === family && draws(face, files, cp)))
-        .flatMap((family) => matchFaces(known, family, props))
-        .filter((group) => group.every((face) => dropped.has(face.url)))
-        .map(([face]) => face.url),
+    const left = groups.map(({ known, texts }) => ({
+      known: known.filter((face) => !dropped.has(face.url)),
+      texts,
+    }))
+    const without = attributeGroups(left, files)
+    const needed = groups.flatMap(({ known }, i) =>
+      movedCharacters(picks[i], without.picks[i]).flatMap(({ props, cp }) =>
+        props.families
+          // The families that may have drawn it without the faces dropped.
+          .filter((family) =>
+            left[i].known.some((face) => face.family === family && draws(face, files, cp)),
+          )
+          .flatMap((family) => matchFaces(known, family, props))
+          .filter((matched) => matched.every((face) => dropped.has(face.url)))
+          .map(([face]) => face.url),
+      ),
     )
     if (!needed.length) return { usage: without.usage, dropped }
     for (const url of needed) dropped.delete(url)
@@ -512,13 +528,13 @@ const unrendered = /^[\s\u2010\p{Default_Ignorable_Code_Point}]$/u
 
 /**
  * Messages listing the characters no face has, so browsers draw them with a system font: first
- * those of the scanned text, by font-family, then those of `include` and `text`. Faces whose
- * file can't be read count as having every character their unicode-range covers.
+ * those of the text of the pages, which only have their own faces, by font-family; then those of
+ * `include` and `text`. Faces whose file can't be read count as having every character their
+ * unicode-range covers.
  */
 function reportUndrawn(
-  picks: Picks,
+  groups: { faces: KnownFace[]; picks: Picks }[],
   extra: Extra,
-  faces: KnownFace[],
   fileOf: (url: string) => FontFile | undefined,
 ) {
   const mayDraw = (face: KnownFace, cp: number) => {
@@ -528,20 +544,23 @@ function reportUndrawn(
   const drawn = (cp: number, candidates: KnownFace[]) =>
     cp < 0x20 || unrendered.test(String.fromCodePoint(cp)) || candidates.some((f) => mayDraw(f, cp))
   const byFamily = new Map<string, Set<number>>()
-  for (const [key, chars] of picks) {
-    const family = (JSON.parse(key) as FontProps)[0]
-    const { families } = parseFontProps(key).props
-    // Text set in system fonts only is meant to be.
-    const candidates = faces.filter((face) => families.includes(face.family))
-    if (!candidates.length) continue
-    for (const [cp, url] of chars) {
-      if (url || drawn(cp, candidates)) continue
-      byFamily.set(family, (byFamily.get(family) ?? new Set()).add(cp))
+  for (const { faces, picks } of groups) {
+    for (const [key, chars] of picks) {
+      const family = (JSON.parse(key) as FontProps)[0]
+      const { families } = parseFontProps(key).props
+      // Text set in system fonts only is meant to be.
+      const candidates = faces.filter((face) => families.includes(face.family))
+      if (!candidates.length) continue
+      for (const [cp, url] of chars) {
+        if (url || drawn(cp, candidates)) continue
+        byFamily.set(family, (byFamily.get(family) ?? new Set()).add(cp))
+      }
     }
   }
+  const extraFaces = parseFaces(extra.faces)
   const extraMissing = new Set(
     extra.texts.flatMap(({ chars, families }) => {
-      const candidates = entryFaces(faces, families, undefined)
+      const candidates = entryFaces(extraFaces, families, undefined)
       return [...chars].filter((cp) => !drawn(cp, candidates))
     }),
   )
@@ -562,7 +581,7 @@ function reportUndrawn(
         [...byFamily].map(([family, cps]) => `  ${family}: ${list(cps)}`).join('\n'),
     included:
       extraMissing.size &&
-      faces.length &&
+      extraFaces.length &&
       `vite-plugin-subfont: no web font has these characters of \`include\` and \`text\`: ${list(extraMissing)}`,
   }
 }

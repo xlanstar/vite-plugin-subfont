@@ -33,12 +33,19 @@ export interface Face {
    */
   url: string
 }
+/** The pages with the same @font-face rules in the same order, and the text they draw. */
+export interface PageGroup {
+  faces: Face[]
+  texts: Texts
+}
 
 /**
+ * Returns the pages by group: the rules of one don't draw the text of another.
+ *
  * @param base The build's `base`; pages and assets are served under it.
  * @param click Elements clicked one at a time at every width, so the text they reveal is scanned too.
  */
-export async function scan(outDir: string, base: string, click?: string) {
+export async function scan(outDir: string, base: string, click?: string): Promise<PageGroup[]> {
   const baseURL = toBaseURL(base)
   const browser = await launch()
   try {
@@ -49,9 +56,8 @@ export async function scan(outDir: string, base: string, click?: string) {
     await context.addInitScript(recordCanvasText)
     const page = await context.newPage()
 
-    const faces = new Map<string, Face>()
-    const texts: Texts = new Map()
-    const collect = async () => {
+    const groups = new Map<string, PageGroup>()
+    const collect = async (texts: Texts) => {
       for (const [key, chars] of await page.evaluate(collectText)) {
         const set = texts.get(key) ?? texts.set(key, new Set()).get(key)!
         for (const char of chars) set.add(char)
@@ -60,14 +66,16 @@ export async function scan(outDir: string, base: string, click?: string) {
 
     for (const pathname of await pages(outDir)) {
       await page.goto(new URL(pathname, baseURL).href, { waitUntil: 'networkidle' })
-      for (const face of await page.evaluate(collectFaces)) {
+      const faces = await page.evaluate(collectFaces)
+      for (const face of faces) {
         if (face.url.startsWith(baseURL.href)) face.url = relativeURL(new URL(face.url), baseURL)
-        faces.set(JSON.stringify(face), face)
       }
+      const key = JSON.stringify(faces)
+      const { texts } = groups.get(key) ?? groups.set(key, { faces, texts: new Map() }).get(key)!
       for (const width of await page.evaluate(breakpoints)) {
         await page.setViewportSize({ width, height: 900 })
         await settle(page)
-        await collect()
+        await collect(texts)
         if (!click) continue
         // One per frame: a state only some clicks reach, like a middle tab, may draw text.
         const count = await page.locator(click).count()
@@ -77,11 +85,11 @@ export async function scan(outDir: string, base: string, click?: string) {
             [click, i] as const,
           )
           await settle(page)
-          await collect()
+          await collect(texts)
         }
       }
     }
-    return { faces: [...faces.values()], texts }
+    return [...groups.values()]
   } finally {
     await browser.close()
   }

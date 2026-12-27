@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import type { InlineConfig, Plugin, ResolvedConfig } from 'vite'
 import { parseCSS } from './css.js'
 import { type IncludedText, type IncludeEntry, includeEntries, readIncludes } from './include.js'
-import { type Face, scan } from './scan.js'
+import { type Face, type PageGroup, scan } from './scan.js'
 import { subset } from './subset.js'
 
 // Shrinks each font Vite emits to the characters, weights and optical sizes the pages render
@@ -148,22 +148,22 @@ export function subfont(options: SubfontOptions = {}): Plugin[] {
         }
         const outDir = path.resolve(config.root, client.config.build.outDir)
         const { base } = client.config
-        const { faces, texts } = scanPages
-          ? await scan(outDir, base, options.click)
-          : { faces: [], texts: new Map() }
+        const groups: PageGroup[] = scanPages ? await scan(outDir, base, options.click) : []
         // Without characters to keep in every face, the build's CSS needn't be read.
         const css = extra.chars
           ? await parseCSS(config.root, outDir, base)
           : { faces: [], features: [] }
-        checkFamilies(extra.texts, [...faces, ...css.faces])
-        warnUnbuilt([...faces, ...css.faces], emitted, warn)
+        // Once each: the groups of pages share most of them.
+        const allFaces = [...groups.flatMap((group) => group.faces), ...css.faces]
+        const faces = [...new Map(allFaces.map((face) => [JSON.stringify(face), face])).values()]
+        checkFamilies(extra.texts, faces)
+        warnUnbuilt(faces, emitted, warn)
         const dir = path.join(config.cacheDir, 'vite-plugin-subfont')
         await fs.rm(dir, { recursive: true, force: true })
         await fs.mkdir(dir, { recursive: true })
         const results = await subset({
-          faces,
-          texts,
-          extra: { texts: extra.texts, faces: [...faces, ...css.faces], features: css.features },
+          groups,
+          extra: { texts: extra.texts, faces, features: css.features },
           sources,
           outDir,
           dir,

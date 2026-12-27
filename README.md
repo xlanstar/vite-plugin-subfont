@@ -171,8 +171,8 @@ Vite then emits the font with a hashed name and the plugin subsets it, while
 
 ### Diagnostics
 
-- **Characters no web font has**, which browsers draw with a system font: as a warning, those the
-  pages draw in a `font-family` with web fonts, by family; as information, those of `include`
+- **Characters no web font has**, which browsers draw with a system font: as a warning, those a
+  page draws in a `font-family` it has web fonts for, by family; as information, those of `include`
   and `text`. Spaces and default-ignorable characters are left out.
 - **Fonts Vite doesn't build without a `unicode-range`**, such as those in `public/`: see
   [Fonts in `public/`](#fonts-in-public).
@@ -181,23 +181,23 @@ Vite then emits the font with a hashed name and the plugin subsets it, while
 
 1. **Scan.** After the build (unless `scan: false`), Chromium (with reduced motion) loads every
    `.html` file in the client `outDir`, served as over HTTPS, without opening a port or running
-   service workers. Each page is measured at 320px, 1920px and on
-   both sides of every width media query in its CSS. For each visible text node it records the
-   computed font properties (family, weight, style, size, stretch, optical sizing, variation
-   settings, `font-variant`, `font-feature-settings`) and `text-transform`, plus `::before` and
-   `::after` content with its counters and quotes, list markers, input values and placeholders,
-   select options, the hyphens and ellipses browsers insert, and canvas `fillText`/`strokeText`
-   calls.
-2. **Attribute.** Each character is matched to the `@font-face` the browser draws it with:
-   families in order, a family's rules by width, style and nearest weight, the later ones first,
-   then `unicode-range` and the font's own character map. A letter the font lacks but has the
-   parts of, like ẽ as e and a combining tilde, is drawn with these, so they are kept, as is the
-   composed letter for text that has the parts. When rules with different descriptors match equally
-   well (such as `font-weight: 300 500` and `400 700` at 450), each keeps the character, as
-   browsers may take either. A face whose `unicode-range` covers a character its file lacks is
-   still downloaded by browsers; when its file draws no character at all, its `@font-face` rules
-   are removed, unless that would make the browser draw the text with another face of the family
-   (one of another weight or style), in which case it is subset to (almost) nothing. The characters of `include` and `text` are then added to every face
+   service workers. Each page is measured at 320px, 1920px and on both sides of every width media
+   query in its CSS. For each visible text node it records the computed font properties (family,
+   weight, style, size, stretch, optical sizing, variation settings, `font-variant`,
+   `font-feature-settings`) and `text-transform`, plus `::before` and `::after` content with its
+   counters and quotes, list markers, input values and placeholders, select options, the hyphens
+   and ellipses browsers insert, and canvas `fillText`/`strokeText` calls.
+2. **Attribute.** Each character is matched to the `@font-face` the browser draws it with, among
+   those of its page: families in order, a family's rules by width, style and nearest weight, the
+   later ones first, then `unicode-range` and the font's own character map. A letter the font
+   lacks but has the parts of, like ẽ as e and a combining tilde, is drawn with these, so they are
+   kept, as is the composed letter for text that has the parts. When rules with different
+   descriptors match equally well (such as `font-weight: 300 500` and `400 700` at 450), each
+   keeps the character, as browsers may take either. A face whose `unicode-range` covers a
+   character its file lacks is still downloaded by browsers; when its file draws no character at
+   all, its `@font-face` rules are removed, unless that would make the browser draw the text of a
+   page with another face of the family (one of another weight or style), in which case it is
+   subset to (almost) nothing. The characters of `include` and `text` are then added to every face
    whose file has them.
 3. **Subset.** Each font keeps only its characters; its `wght`, `wdth` and `opsz` axes are
    narrowed to the values used (`opsz` follows the font size under `font-optical-sizing: auto`;

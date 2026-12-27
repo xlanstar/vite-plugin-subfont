@@ -15,9 +15,10 @@ const scanFiles = async (
 
 type Scan = Awaited<ReturnType<typeof scan>>
 /** The characters drawn in a font-family, sorted, without spaces. */
-const textIn = ({ texts }: Scan, family: string) =>
+const textIn = (groups: Scan, family: string) =>
   sortedChars(
-    [...texts]
+    groups
+      .flatMap(({ texts }) => [...texts])
       .filter(([key]) => (JSON.parse(key) as FontProps)[0] === family)
       .flatMap(([, chars]) => [...chars])
       .join('')
@@ -67,7 +68,7 @@ describe('resolveFile', () => {
 
 describe('scan', () => {
   test('records the font properties of the text', async () => {
-    const { texts } = await scanFiles({
+    const [{ texts }] = await scanFiles({
       'index.html': html(
         '<p>ab</p>',
         'p{font:italic 700 20px "My Font",serif;font-stretch:75%;font-optical-sizing:none;' +
@@ -146,7 +147,7 @@ describe('scan', () => {
       'css/c.css': '.c{display:inline!important}',
     })
     expect(textIn(result, 'F')).toBe('abc')
-    expect(result.faces.map((face) => face.url)).toEqual(['css/f.woff2'])
+    expect(result.flatMap(({ faces }) => faces).map((face) => face.url)).toEqual(['css/f.woff2'])
   })
 
   test('skips the widths no screen has, like those below a min-width of 0', async () => {
@@ -372,7 +373,7 @@ describe('scan', () => {
     const script =
       'const c=document.createElement("canvas").getContext("2d");' +
       'c.font="italic 700 20px F";c.fillText("a",0,0);c.strokeText(12,0,0)'
-    const { texts } = await scanFiles({ 'index.html': html(`<script>${script}</script>`) })
+    const [{ texts }] = await scanFiles({ 'index.html': html(`<script>${script}</script>`) })
     const [key, chars] = [...texts].find(([key]) => (JSON.parse(key) as FontProps)[0] === 'F')!
     expect(JSON.parse(key).slice(0, 4)).toEqual(['F', '700', 'italic', '20px'])
     expect(chars).toEqual(new Set('a12'))
@@ -394,7 +395,7 @@ describe('scan', () => {
   })
 
   test('lists the @font-face rules, nested ones included, relative to the base', async () => {
-    const { faces } = await scanFiles(
+    const [{ faces }] = await scanFiles(
       {
         'index.html': `<link rel="stylesheet" href="/docs/assets/a.css">${html(
           '',
@@ -428,13 +429,35 @@ describe('scan', () => {
     })
   })
 
+  test('groups the pages with the same @font-face rules, in the same order', async () => {
+    const rule = (name: string) => `@font-face{font-family:F;src:url(/${name}.woff2)}`
+    const css = 'body{font-family:F}'
+    const groups = await scanFiles({
+      'a.html': html('a', rule('x') + rule('y') + css),
+      'b.html': html('b', rule('x') + css),
+      'c.html': html('c', rule('x') + rule('y') + 'p{color:red}' + css),
+      'd.html': html('d', rule('y') + rule('x') + css),
+      'e.html': html('e', css),
+    })
+    const summary = groups.map((group) => [
+      group.faces.map((face) => face.url).join(' '),
+      textIn([group], 'F'),
+    ])
+    expect(Object.fromEntries(summary)).toEqual({
+      'x.woff2 y.woff2': 'ac',
+      'x.woff2': 'b',
+      'y.woff2 x.woff2': 'd',
+      '': 'e',
+    })
+  })
+
   test('goes on without the stylesheets of other origins', async () => {
     const link = '<link rel="stylesheet" href="https://fonts.test/css2?family=Inter">'
     const css =
       '@font-face{font-family:F;src:url(f.woff2)}body{font-family:F}' +
       'i{display:none}@media (width:700px){i{display:inline}}'
     const result = await scanFiles({ 'index.html': link + html('a<i>b</i>', css) })
-    expect(result.faces.map((face) => face.url)).toEqual(['f.woff2'])
+    expect(result.flatMap(({ faces }) => faces).map((face) => face.url)).toEqual(['f.woff2'])
     expect(textIn(result, 'F')).toBe('ab')
   })
 

@@ -297,8 +297,7 @@ describe('include, with the scan', () => {
           'normal',
         ])
         const results = await subset({
-          faces,
-          texts: new Map([[key, new Set('Hi')]]),
+          groups: [{ faces, texts: new Map([[key, new Set('Hi')]]) }],
           extra: { texts: [{ chars: codePoints(text) }], faces, features: [] },
           sources: new Map([
             ['fill.woff2', [file('latin')]],
@@ -346,8 +345,7 @@ describe('include entries with weights', () => {
       })
       for (const { url } of faces) await fs.copyFile(inter, path.join(fonts, url))
       const results = await subset({
-        faces: [],
-        texts: new Map(),
+        groups: [],
         extra: {
           texts: [{ chars: codePoints('Ab'), families: ['f'], weight: entry.weight }],
           faces,
