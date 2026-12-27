@@ -282,7 +282,7 @@ function collectText(): [string, string][] {
     const hyphenated = style.hyphens === 'auto' || text.includes('\u00ad')
     if (hyphenated && style.hyphens !== 'none') add(style, '\u2010-', el)
   }
-  for (const el of document.body.querySelectorAll('*')) {
+  for (const el of document.querySelectorAll('html, body, body *')) {
     if (!visible(el)) continue
     const { display, textOverflow, webkitLineClamp } = getComputedStyle(el)
     // Cut with an ellipsis, or periods when the font has none.

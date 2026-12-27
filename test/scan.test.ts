@@ -195,6 +195,13 @@ describe('scan', () => {
     expect(await drawn('<a data-label="yz"></a><b></b>', css)).toBe(sortedChars('x“"yz→'))
   })
 
+  test('reads the ::before and ::after of the page itself', async () => {
+    const css =
+      'html{font-family:F}html::before{content:"a"}html::after{content:"b"}' +
+      'body::before{content:"c"}body::after{content:"d"}'
+    expect(await drawn('', css)).toBe('abcd')
+  })
+
   test('leaves out the images of `content`, and the alternative text', async () => {
     const cases = {
       'url(icon.svg) "a"': 'a',
