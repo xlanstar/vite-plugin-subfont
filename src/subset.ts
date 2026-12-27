@@ -52,9 +52,14 @@ const variantFeatures: Record<string, string[]> = {
   ruby: ['ruby'],
 }
 
+interface Axis {
+  min: number
+  default: number
+  max: number
+}
 interface Font {
   unicodes: Set<number>
-  axes: Record<string, { min: number; default: number; max: number }>
+  axes: Record<string, Axis>
 }
 
 export interface Subset {
@@ -339,7 +344,12 @@ function parseFontProps(key: string) {
     if (tag === 'opsz') return opticalSizing === 'auto' ? parseFloat(size) : axisDefault
     return null
   }
-  return { props, features, axisValue }
+  /** That value as AxisValues. */
+  const axisValues = (face: KnownFace, tag: string, axis: Axis) => {
+    const value = axisValue(tag, face, axis.default)
+    return value === null ? null : [clamp(value, axis.min, axis.max)]
+  }
+  return { props, features, axisValues }
 }
 
 /** Attributes the text of each group with its own faces: the usage of all, and each one's picks. */
@@ -361,10 +371,9 @@ function attribute(texts: Texts, known: KnownFace[], files: Map<string, FontFile
   const usage: Usage = new Map()
   const picks: Picks = new Map()
   for (const [key, chars] of texts) {
-    const fontProps = parseFontProps(key)
+    const { props, features, axisValues } = parseFontProps(key)
     const picked = new Map<number, string>()
     picks.set(key, picked)
-    const { props } = fontProps
     const families = props.families.map((family) => matchFaces(known, family, props))
     for (const char of chars) {
       const cp = char.codePointAt(0)!
@@ -375,33 +384,48 @@ function attribute(texts: Texts, known: KnownFace[], files: Map<string, FontFile
       for (const { url } of missed) usageOf(usage, url)
       for (const face of drawing) {
         const { font } = files.get(face.url)!
-        for (const drawn of glyphsFor(face, font, cp)) {
-          addDrawn(usageOf(usage, face.url), drawn, face, font, fontProps)
-        }
+        addDrawn(
+          usageOf(usage, face.url),
+          { cps: glyphsFor(face, font, cp), features, font },
+          (tag, axis) => axisValues(face, tag, axis),
+        )
       }
     }
   }
   return { usage, picks }
 }
 
-/** Adds a character to its font file's usage, with the features and axis values it is drawn with. */
+/** The values an axis is drawn at; null keeps the axis whole, whatever else is drawn. */
+type AxisValues = Iterable<number> | null
+
+/**
+ * Adds characters to the usage of their font file, with the features and axis values they are
+ * drawn with.
+ */
 function addDrawn(
   used: FileUsage,
-  cp: number,
-  face: KnownFace,
-  font: Font,
-  { features, axisValue }: ReturnType<typeof parseFontProps>,
+  { cps, features, font }: { cps: number[]; features: string[]; font: Font },
+  axisValues: (tag: string, axis: Axis) => AxisValues,
 ) {
-  used.chars.add(cp)
+  for (const cp of cps) used.chars.add(cp)
   for (const feature of features) used.features.add(feature)
-  if (cp === 0x2044) for (const feature of fractionFeatures) used.features.add(feature)
+  if (used.chars.has(0x2044)) for (const feature of fractionFeatures) used.features.add(feature)
   for (const [tag, axis] of Object.entries(font.axes)) {
-    const values = used.axes.get(tag)
-    const value = axisValue(tag, face, axis.default)
-    if (values === null) continue
-    if (value === null) used.axes.set(tag, null)
-    else used.axes.set(tag, (values ?? new Set()).add(clamp(value, axis.min, axis.max)))
+    addAxisValues(used, tag, axisValues(tag, axis))
   }
+}
+
+/** Adds to the values of an axis: in place, as attribute does it for each character. */
+function addAxisValues(used: FileUsage, tag: string, values: AxisValues) {
+  const current = used.axes.get(tag)
+  if (current === null) return
+  if (values === null) {
+    used.axes.set(tag, null)
+    return
+  }
+  const all = current ?? new Set()
+  for (const value of values) all.add(value)
+  used.axes.set(tag, all)
 }
 
 /**
@@ -469,25 +493,17 @@ function include({ texts, features }: Extra, faces: KnownFace[], files: Map<stri
       const { font } = files.get(face.url)!
       const kept = [...chars].flatMap((cp) => (cp < 0x20 ? [] : glyphsFor(face, font, cp)))
       if (!kept.length) continue
-      const used = usageOf(usage, face.url)
-      for (const cp of kept) used.chars.add(cp)
-      for (const feature of features) used.features.add(feature)
-      if (used.chars.has(0x2044)) for (const feature of fractionFeatures) used.features.add(feature)
-      for (const [tag, axis] of Object.entries(font.axes)) {
-        const values =
-          tag === 'wght' && weight
-            ? new Set(
-                weight.map((value) =>
-                  clamp(clamp(value, ...face.axisRanges.wght), axis.min, axis.max),
-                ),
-              )
-            : null
-        addAxisValues(used, tag, values)
-      }
+      addDrawn(usageOf(usage, face.url), { cps: kept, features, font }, (tag, axis) =>
+        tag === 'wght' && weight ? weight.map((value) => drawnWeight(value, face, axis)) : null,
+      )
     }
   }
   return usage
 }
+
+/** The value of a font's `wght` axis a face draws a weight at: within its descriptor and the axis. */
+const drawnWeight = (weight: number, face: KnownFace, axis: Axis) =>
+  clamp(clamp(weight, ...face.axisRanges.wght), axis.min, axis.max)
 
 /**
  * The faces of an entry's families (all of them by default) that its weights may be drawn with:
@@ -512,14 +528,6 @@ function entryFaces(
   )
 }
 
-/** Adds the values an axis is drawn at; null keeps the axis whole, whatever else is drawn. */
-function addAxisValues(used: FileUsage, tag: string, values: Set<number> | null) {
-  const current = used.axes.get(tag)
-  if (current === null) return
-  if (values === null) used.axes.set(tag, null)
-  else used.axes.set(tag, new Set([...(current ?? []), ...values]))
-}
-
 /**
  * Browsers substitute spaces, and the hyphen they break words with, and skip default ignorables,
  * so the fonts needn't have them.
@@ -537,63 +545,71 @@ function reportUndrawn(
   extra: Extra,
   fileOf: (url: string) => FontFile | undefined,
 ) {
+  const isUndrawn = undrawnTest(fileOf)
+  const byFamily = new Map<string, Set<number>>()
+  for (const { faces, picks } of groups) {
+    for (const [key, chars] of picks) {
+      const family = (JSON.parse(key) as FontProps)[0]
+      const { families } = parseFontProps(key).props
+      const candidates = faces.filter((face) => families.includes(face.family))
+      // Text set in system fonts only is meant to be.
+      if (!candidates.length) continue
+      const undrawn = [...chars].flatMap(([cp, url]) =>
+        !url && isUndrawn(cp, chars, candidates) ? [cp] : [],
+      )
+      if (undrawn.length) {
+        byFamily.set(family, new Set([...(byFamily.get(family) ?? []), ...undrawn]))
+      }
+    }
+  }
+  const extraFaces = parseFaces(extra.faces)
+  const undrawnExtra = new Set(
+    extra.texts.flatMap(({ chars, families }) => {
+      const candidates = entryFaces(extraFaces, families, undefined)
+      return [...chars].filter((cp) => isUndrawn(cp, chars, candidates))
+    }),
+  )
+  return {
+    scanned:
+      byFamily.size &&
+      'vite-plugin-subfont: no web font has these characters, so browsers draw them with a system font:\n' +
+        [...byFamily].map(([family, cps]) => `  ${family}: ${listCharacters(cps)}`).join('\n'),
+    included:
+      undrawnExtra.size &&
+      extraFaces.length &&
+      `vite-plugin-subfont: no web font has these characters of \`include\` and \`text\`: ${listCharacters(undrawnExtra)}`,
+  }
+}
+
+/** Returns whether a character of a text is one that no candidate may draw, whole or in parts. */
+function undrawnTest(fileOf: (url: string) => FontFile | undefined) {
   const mayDraw = (face: KnownFace, cp: number) => {
     const file = fileOf(face.url)
     return file ? glyphsFor(face, file.font, cp).length > 0 : covers(face, cp)
   }
   const drawn = (cp: number, candidates: KnownFace[]) =>
     cp < 0x20 || unrendered.test(String.fromCodePoint(cp)) || candidates.some((f) => mayDraw(f, cp))
-  // The letters decomposed text may be drawn with are among its characters: they aren't missing
-  // when it is drawn with its parts. A mark only drawn in such a letter is still reported, as
-  // nothing tells whether the text has it after others too.
-  const drawnInParts = (cp: number, chars: { has(cp: number): boolean }, candidates: KnownFace[]) =>
-    splits(cp).some(
+  return (cp: number, chars: { has(cp: number): boolean }, candidates: KnownFace[]) =>
+    !drawn(cp, candidates) &&
+    // The letters decomposed text may be drawn with are among its characters: they aren't missing
+    // when it is drawn with its parts. A mark only drawn in such a letter is still reported, as
+    // nothing tells whether the text has it after others too.
+    !splits(cp).some(
       (parts) =>
         parts.length > 1 && parts.every((part) => chars.has(part) && drawn(part, candidates)),
     )
-  const byFamily = new Map<string, Set<number>>()
-  for (const { faces, picks } of groups) {
-    for (const [key, chars] of picks) {
-      const family = (JSON.parse(key) as FontProps)[0]
-      const { families } = parseFontProps(key).props
-      // Text set in system fonts only is meant to be.
-      const candidates = faces.filter((face) => families.includes(face.family))
-      if (!candidates.length) continue
-      for (const [cp, url] of chars) {
-        if (url || drawn(cp, candidates) || drawnInParts(cp, chars, candidates)) continue
-        byFamily.set(family, (byFamily.get(family) ?? new Set()).add(cp))
-      }
-    }
-  }
-  const extraFaces = parseFaces(extra.faces)
-  const extraMissing = new Set(
-    extra.texts.flatMap(({ chars, families }) => {
-      const candidates = entryFaces(extraFaces, families, undefined)
-      return [...chars].filter(
-        (cp) => !drawn(cp, candidates) && !drawnInParts(cp, chars, candidates),
-      )
-    }),
-  )
-  const list = (cps: Iterable<number>) => {
-    const sorted = [...cps].sort((a, b) => a - b)
-    const shown = sorted.slice(0, 100).map((cp) => {
-      const char = String.fromCodePoint(cp)
-      return /^[\p{L}\p{M}\p{N}\p{P}\p{S}]$/u.test(char)
-        ? char
-        : `U+${cp.toString(16).toUpperCase().padStart(4, '0')}`
-    })
-    return shown.join(' ') + (sorted.length > 100 ? ` … (${sorted.length - 100} more)` : '')
-  }
-  return {
-    scanned:
-      byFamily.size &&
-      'vite-plugin-subfont: no web font has these characters, so browsers draw them with a system font:\n' +
-        [...byFamily].map(([family, cps]) => `  ${family}: ${list(cps)}`).join('\n'),
-    included:
-      extraMissing.size &&
-      extraFaces.length &&
-      `vite-plugin-subfont: no web font has these characters of \`include\` and \`text\`: ${list(extraMissing)}`,
-  }
+}
+
+/** Characters in order, up to 100: themselves, or their code points when they don't show. */
+function listCharacters(cps: Iterable<number>) {
+  const sorted = [...cps].sort((a, b) => a - b)
+  const shown = sorted.slice(0, 100).map((cp) => {
+    const char = String.fromCodePoint(cp)
+    return /^[\p{L}\p{M}\p{N}\p{P}\p{S}]$/u.test(char)
+      ? char
+      : `U+${cp.toString(16).toUpperCase().padStart(4, '0')}`
+  })
+  return shown.join(' ') + (sorted.length > 100 ? ` … (${sorted.length - 100} more)` : '')
 }
 
 function usageOf(usage: Usage, url: string) {
@@ -644,10 +660,10 @@ function splits(cp: number) {
 
 /**
  * A family's faces the browser matches to font properties (the width, then the style, then the
- * weight), in the order it tries them: the later
- * @font-face rules first. They are grouped by descriptors: the browser takes a single group, and
- * which it prefers of those that match as well can't be relied on. Whatever characters the group
- * covers, it then turns to the next family, not to the family's other faces.
+ * weight), in the order it tries them: the later @font-face rules first. They are grouped by
+ * descriptors: the browser takes a single group, and which it prefers of those that match as well
+ * can't be relied on. Whatever characters the group covers, it then turns to the next family, not
+ * to the family's other faces.
  */
 function matchFaces(
   known: KnownFace[],
