@@ -189,7 +189,9 @@ Vite then emits the font with a hashed name and the plugin subsets it, while
    calls.
 2. **Attribute.** Each character is matched to the `@font-face` the browser draws it with:
    families in order, a family's rules by width, style and nearest weight, the later ones first,
-   then `unicode-range` and the font's own character map. A face whose `unicode-range` covers a character its file lacks is
+   then `unicode-range` and the font's own character map. When rules with different descriptors
+   match equally well (such as `font-weight: 300 500` and `400 700` at 450), each keeps the
+   character, as browsers may take either. A face whose `unicode-range` covers a character its file lacks is
    still downloaded by browsers; when its file draws no character at all, its `@font-face` rules
    are removed, unless that would make the browser draw the text with another face of the family
    (one of another weight or style), in which case it is subset to (almost) nothing. The

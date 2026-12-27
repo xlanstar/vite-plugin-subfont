@@ -246,6 +246,48 @@ describe('subset, attributing text to faces', () => {
     expect(kept).toEqual({ 'bold.woff2': 'A', 'next.woff2': 'a' })
   })
 
+  // The browser takes the faces with the same descriptors together, and which it prefers of those
+  // that match as well depends on neither their order nor their ranges.
+  test('keeps text in each of the faces that match it as well with other descriptors', async () => {
+    const { kept } = await run({
+      fonts: { 'a.woff2': latin, 'b.woff2': serifOpsz },
+      faces: [face('a.woff2', { weight: '300 500' }), face('b.woff2', { weight: '400 700' })],
+      texts: [
+        [{ weight: '450' }, 'a'],
+        [{ weight: '600' }, 'b'],
+      ],
+    })
+    expect(kept).toEqual({ 'a.woff2': 'a', 'b.woff2': 'ab' })
+  })
+
+  test('and in the next family when one of them lacks it', async () => {
+    const tied = async (weight: string, unicodeRange: string, text: string) =>
+      (
+        await run({
+          fonts: { 'a.woff2': latin, 'b.woff2': serifOpsz, 'next.woff2': latin },
+          faces: [
+            face('a.woff2', { weight: '400 900' }),
+            face('b.woff2', { weight, unicodeRange }),
+            face('next.woff2', { family: 'G' }),
+          ],
+          texts: [[{ family: 'F, G' }, text]],
+        })
+      ).kept
+    expect(await tied('400', 'U+26', '&a')).toEqual({
+      'a.woff2': '&a',
+      'b.woff2': '&',
+      'next.woff2': 'a',
+    })
+    // Without b.woff2, which draws nothing, `a` would never be drawn with the next family.
+    expect(await tied('400', 'U+4E00-9FFF', 'a中')).toEqual({
+      'a.woff2': 'a',
+      'b.woff2': '',
+      'next.woff2': 'a',
+    })
+    // The same descriptors, whichever way they are written.
+    expect(await tied('900 400', 'U+26', '&a')).toEqual({ 'a.woff2': 'a', 'b.woff2': '&' })
+  })
+
   // Dropping the bold face would draw the text it doesn't cover with the regular one.
   test('keeps a face that draws nothing but keeps the text it does not cover from another', async () => {
     const { kept } = await run({

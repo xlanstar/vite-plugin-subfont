@@ -125,8 +125,8 @@ interface FileUsage {
   axes: Map<string, Set<number> | null>
 }
 type Usage = Map<string, FileUsage>
-/** Per texts key: each character's font file, if any has it. */
-type Picks = Map<string, Map<number, string | undefined>>
+/** Per texts key: the URLs of the font files that may draw each character, joined; empty for none. */
+type Picks = Map<string, Map<number, string>>
 
 export async function subset({
   faces,
@@ -329,26 +329,28 @@ function parseFontProps(key: string) {
 }
 
 /**
- * Attributes each character to the font file drawing it, with the features and axis values it is
- * drawn with.
+ * Attributes each character to the font file drawing it, or to each that may, with the features
+ * and axis values it is drawn with.
  */
 function attribute(texts: Texts, known: KnownFace[], files: Map<string, FontFile>) {
   const usage: Usage = new Map()
   const picks: Picks = new Map()
   for (const [key, chars] of texts) {
     const fontProps = parseFontProps(key)
-    const picked = new Map<number, string | undefined>()
+    const picked = new Map<number, string>()
     picks.set(key, picked)
     const { props } = fontProps
     const families = props.families.map((family) => matchFaces(known, family, props))
     for (const char of chars) {
       const cp = char.codePointAt(0)!
       if (cp < 0x20) continue
-      const { face, missed } = pick(families, files, cp)
-      picked.set(cp, face?.url)
+      const { drawing, missed } = pick(families, files, cp)
+      picked.set(cp, drawing.map((face) => face.url).join(' '))
       // Downloaded for this character but without it: dropped, unless they draw another.
       for (const { url } of missed) usageOf(usage, url)
-      if (face) addDrawn(usageOf(usage, face.url), cp, face, files.get(face.url)!.font, fontProps)
+      for (const face of drawing) {
+        addDrawn(usageOf(usage, face.url), cp, face, files.get(face.url)!.font, fontProps)
+      }
     }
   }
   return { usage, picks }
@@ -377,7 +379,7 @@ function addDrawn(
 /**
  * Drops the files only downloaded for characters they lack: without their faces, the browser
  * falls back as before, unless they were the only faces of their style or weight, as it then
- * turns to the family's others. One of those is kept, with no characters.
+ * turns to the family's others. One of each such group is kept, with no characters.
  * Returns the files dropped and the usage without them.
  */
 function dropUndrawn(
@@ -398,8 +400,8 @@ function dropUndrawn(
       props.families
         // The families that may have drawn it without the faces dropped.
         .filter((family) => left.some((face) => face.family === family && draws(face, files, cp)))
-        .map((family) => matchFaces(known, family, props))
-        .filter((matched) => matched.every((face) => dropped.has(face.url)))
+        .flatMap((family) => matchFaces(known, family, props))
+        .filter((group) => group.every((face) => dropped.has(face.url)))
         .map(([face]) => face.url),
     )
     if (!needed.length) return { usage: without.usage, dropped }
@@ -572,8 +574,9 @@ const draws = (face: KnownFace, files: Map<string, FontFile>, cp: number) =>
 /**
  * A family's faces the browser matches to font properties (the width, then the style, then the
  * weight), in the order it tries them: the later
- * @font-face rules first. Whatever characters they cover, it then turns to the next family, not
- * to the family's other faces.
+ * @font-face rules first. They are grouped by descriptors: the browser takes a single group, and
+ * which it prefers of those that match as well can't be relied on. Whatever characters the group
+ * covers, it then turns to the next family, not to the family's other faces.
  */
 function matchFaces(
   known: KnownFace[],
@@ -584,7 +587,20 @@ function matchFaces(
     stretchDistance(face.stretch, stretch),
   )
   const styled = faces.filter((face) => (face.style !== 'normal') === italic)
-  return nearest(styled.length ? styled : faces, (face) => weightDistance(face.weight, weight))
+  const matched = nearest(styled.length ? styled : faces, (face) =>
+    weightDistance(face.weight, weight),
+  )
+  return groupFaces(matched, ({ stretch, style, weight }) => [stretch, style, weight])
+}
+
+/** The faces with equal keys together, in order. */
+function groupFaces(faces: KnownFace[], keyOf: (face: KnownFace) => unknown[]) {
+  const groups = new Map<string, KnownFace[]>()
+  for (const face of faces) {
+    const key = JSON.stringify(keyOf(face))
+    groups.set(key, [...(groups.get(key) ?? []), face])
+  }
+  return [...groups.values()]
 }
 
 /** The faces at the smallest distance. */
@@ -618,19 +634,32 @@ function weightDistance([min, max]: Range, weight: number) {
 }
 
 /**
- * The face a character is drawn with, and the ones the browser downloads before it because their
- * unicode-range covers the character but their file lacks it.
+ * The faces a character may be drawn with, and the ones the browser downloads before them because
+ * their unicode-range covers the character but their file lacks it. The browser may take any
+ * group of a family's faces, so the next families draw it too unless every group does.
  */
-function pick(
-  families: KnownFace[][],
+function pick(families: KnownFace[][][], files: Map<string, FontFile>, cp: number) {
+  const drawing: KnownFace[] = []
+  const missed: KnownFace[] = []
+  for (const groups of families) {
+    const picked = groups.map((group) => pickFrom(group, files, cp))
+    drawing.push(...picked.flatMap(({ face }) => face ?? []))
+    missed.push(...picked.flatMap((group) => group.missed))
+    if (groups.length && picked.every(({ face }) => face)) break
+  }
+  return { drawing, missed }
+}
+
+/** The face of a group a character is drawn with, if any, and the ones downloaded before it. */
+function pickFrom(
+  group: KnownFace[],
   files: Map<string, FontFile>,
   cp: number,
 ): { face?: KnownFace; missed: KnownFace[] } {
   const missed: KnownFace[] = []
-  for (const face of families.flat()) {
-    if (!covers(face, cp)) continue
-    if (files.get(face.url)!.font.unicodes.has(cp)) return { face, missed }
-    missed.push(face)
+  for (const face of group) {
+    if (draws(face, files, cp)) return { face, missed }
+    if (covers(face, cp)) missed.push(face)
   }
   return { missed }
 }
