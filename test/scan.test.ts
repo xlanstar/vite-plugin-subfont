@@ -87,6 +87,24 @@ describe('scan', () => {
     )
   })
 
+  test('reads the text of elements without a box, unless an ancestor is not displayed', async () => {
+    const css =
+      '.c{display:contents}.c::before{content:"<"}.c::after{content:">"}[hidden]{display:none}'
+    expect(
+      await drawnEach([
+        { body: '<span class="c">a</span>', css },
+        { body: '<div class="c"><div class="c">a<b>b</b></div></div>', css },
+        { body: 'a<div hidden><i><span class="c">b</span></i></div>', css },
+        { body: 'a<div hidden><div class="c"><span class="c">b</span></div></div>', css },
+        { body: 'a<div class="c"><p hidden>b</p></div>', css },
+        // Fields can't lose their box: they aren't displayed.
+        { body: 'a<input class="c" value="b">', css },
+        // Nothing to cut.
+        { body: '<p class="c">a</p>', css: 'p{display:contents;text-overflow:ellipsis}' },
+      ]),
+    ).toEqual(['<>a', '<>ab', 'a', 'a', '<>a', 'a', 'a'])
+  })
+
   test('scans every page, under the base', async () => {
     const css = 'body{font-family:F}'
     const result = await scanFiles(

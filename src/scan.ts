@@ -203,6 +203,11 @@ function collectText(): [string, string][] {
     const chars = texts.get(key) ?? texts.set(key, new Set()).get(key)!
     for (const char of text) chars.add(char)
   }
+  // An element without a box (`display: contents`) draws its text in its nearest ancestor's.
+  const visible = (el: Element | null): boolean =>
+    el && getComputedStyle(el).display === 'contents'
+      ? visible(el.parentElement)
+      : !!el?.checkVisibility()
   const unescape = (string: string) =>
     string
       .replace(/\\([\da-f]{1,6})\s?/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
@@ -264,7 +269,7 @@ function collectText(): [string, string][] {
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const el = node.parentElement
-    if (!el?.checkVisibility()) continue
+    if (!el || !visible(el)) continue
     const style = getComputedStyle(el)
     const text = (node as Text).data
     add(style, text, el)
@@ -273,17 +278,17 @@ function collectText(): [string, string][] {
     if (hyphenated && style.hyphens !== 'none') add(style, '\u2010-', el)
   }
   for (const el of document.body.querySelectorAll('*')) {
-    if (!el.checkVisibility()) continue
-    const { textOverflow, webkitLineClamp } = getComputedStyle(el)
+    if (!visible(el)) continue
+    const { display, textOverflow, webkitLineClamp } = getComputedStyle(el)
     // Cut with an ellipsis, or periods when the font has none.
-    if (textOverflow === 'ellipsis' || webkitLineClamp !== 'none') {
+    if (display !== 'contents' && (textOverflow === 'ellipsis' || webkitLineClamp !== 'none')) {
       add(getComputedStyle(el), '….', el)
     }
     for (const pseudo of ['::before', '::after']) {
       const style = getComputedStyle(el, pseudo)
       add(style, content(style.content, el, style.quotes), el)
     }
-    if (getComputedStyle(el).display.includes('list-item')) {
+    if (display.includes('list-item')) {
       const style = getComputedStyle(el, '::marker')
       add(
         style,
