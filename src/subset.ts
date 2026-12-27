@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { IncludedText } from './include.js'
 import type { Face, FontProps, PageGroup, Texts } from './scan.js'
+import { type CodePointRange, everyCodePoint, mergeRanges, parseRanges } from './unicode-range.js'
 
 // Attributes each character to the font file the browser draws it with, then subsets each file
 // to its characters, the axis values it is drawn at and the features it needs. A file that draws
@@ -73,7 +74,7 @@ export interface Subset {
    */
   drop: boolean
   /** The original's characters, as ranges. */
-  ranges: [number, number][]
+  ranges: CodePointRange[]
   summary: string
 }
 
@@ -110,7 +111,7 @@ interface FontFile {
 type Range = readonly [min: number, max: number]
 /** A face with its family in lower case, and its unicode-range, style, weight and stretch parsed. */
 interface KnownFace extends Omit<Face, 'style' | 'weight' | 'stretch'> {
-  ranges: number[][]
+  ranges: CodePointRange[]
   /** The slopes it is matched at, in degrees. */
   style: Range
   /** The weights it is matched at. */
@@ -250,20 +251,13 @@ const stretchKeywords = {
 }
 
 function parseFaces(faces: Face[]): KnownFace[] {
-  const ranges = (face: Face) =>
-    face.unicodeRange
-      ? [...face.unicodeRange.matchAll(/U\+([\da-f?]+)(?:-([\da-f]+))?/gi)].map(([, from, to]) => [
-          parseInt(from.replaceAll('?', '0'), 16),
-          parseInt((to ?? from).replaceAll('?', 'f'), 16),
-        ])
-      : [[0, 0x10ffff]]
   return faces.map((face) => {
     const weight = descriptorRange(face.weight, { normal: 400, bold: 700 })
     const stretch = descriptorRange(face.stretch, stretchKeywords)
     return {
       ...face,
       family: face.family.toLowerCase(),
-      ranges: ranges(face),
+      ranges: face.unicodeRange ? parseRanges(face.unicodeRange) : [everyCodePoint],
       style: slopeRange(face.style),
       weight: weight ?? [400, 400],
       stretch: stretch ?? [100, 100],
@@ -802,7 +796,7 @@ async function writeSubset(
   if (used && output.length >= buffer.length) return
   await fs.writeFile(file, output, { flag: 'wx' })
   const name = path.basename(file)
-  const ranges = toRanges(font.unicodes)
+  const ranges = mergeRanges([...font.unicodes].map((cp) => [cp, cp]))
   if (!used) {
     return {
       sources,
@@ -825,17 +819,6 @@ async function writeSubset(
     ranges,
     summary: `  ${name}  ${kb(buffer.length)} → ${kb(output.length)}  (${kept})`,
   }
-}
-
-/** Code points as sorted, merged [first, last] ranges. */
-function toRanges(cps: Iterable<number>) {
-  const ranges: [number, number][] = []
-  for (const cp of [...cps].sort((a, b) => a - b)) {
-    const last = ranges.at(-1)
-    if (last && cp === last[1] + 1) last[1] = cp
-    else ranges.push([cp, cp])
-  }
-  return ranges
 }
 
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max)

@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import path from 'node:path'
 import type { Face } from './scan.js'
 import { featureTags } from './subset.js'
+import { formatRanges } from './unicode-range.js'
 
 // Reads the @font-face rules of every stylesheet in the build, in Node: the faces `include` and
 // `text` keep characters in, without Chromium. Parsed with Lightning CSS, which Vite depends on.
@@ -116,11 +117,10 @@ function toFace(properties: FontFaceProperty[], sheet: URL, base: URL): Face | u
           .join(' ')
         break
       case 'unicode-range':
-        face.unicodeRange = property.value
-          .map(({ start, end }) =>
-            start === end ? `U+${hex(start)}` : `U+${hex(start)}-${hex(end)}`,
-          )
-          .join(', ')
+        face.unicodeRange = formatRanges(
+          property.value.map(({ start, end }) => [start, end]),
+          ', ',
+        )
         break
       case 'source': {
         const source = property.value.find((source) => source.type === 'url')
@@ -146,8 +146,6 @@ function weightNumber(weight: FontWeight) {
   if (weight.value.type === 'weight') return weight.value.value
   return weight.value.type === 'bold' ? 700 : 400
 }
-
-const hex = (n: number) => n.toString(16).toUpperCase()
 
 /**
  * The features a stylesheet's `font-variant*`, `font-feature-settings` and `font` values turn on,

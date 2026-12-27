@@ -8,6 +8,13 @@ import { parseCSS } from './css.js'
 import { type IncludedText, type IncludeEntry, includeEntries, readIncludes } from './include.js'
 import { type Face, type PageGroup, scan } from './scan.js'
 import { subset } from './subset.js'
+import {
+  type CodePointRange,
+  everyCodePoint,
+  formatRanges,
+  mergeRanges,
+  parseRanges,
+} from './unicode-range.js'
 
 // Shrinks each font Vite emits to the characters, weights and optical sizes the pages render
 // them at. After the build, Chromium loads every HTML page at each breakpoint and records the
@@ -52,7 +59,7 @@ interface Swap {
   subset: string
   drop: boolean
   /** The original's characters, as ranges: it is kept as a fallback. */
-  fallback?: [number, number][]
+  fallback?: CodePointRange[]
 }
 type Swaps = Record<string, Swap>
 const fontRE = /\.(woff2?|ttf|otf)$/i
@@ -328,26 +335,16 @@ const unicodeRangeRE = /unicode-range\s*:\s*([^;}]+)/i
  * The unicode-range of a fallback's rule: the original's characters, within the rule's own, so
  * browsers only download it for characters it has. Empty when it has none of them.
  */
-function fallbackRange(rule: string, chars: [number, number][]) {
+function fallbackRange(rule: string, chars: CodePointRange[]) {
   const declared = unicodeRangeRE.exec(rule)
-  const within = declared
-    ? merge(
-        [...declared[1].matchAll(/U\+([\da-f?]+)(?:-([\da-f]+))?/gi)].map(([, from, to]) => [
-          parseInt(from.replaceAll('?', '0'), 16),
-          parseInt((to ?? from).replaceAll('?', 'f'), 16),
-        ]),
-      )
-    : [[0, 0x10ffff] as [number, number]]
-  const ranges: [number, number][] = []
+  const within = declared ? mergeRanges(parseRanges(declared[1])) : [everyCodePoint]
+  const ranges: CodePointRange[] = []
   for (const [from, to] of chars) {
     for (const [min, max] of within) {
       if (from <= max && min <= to) ranges.push([Math.max(from, min), Math.min(to, max)])
     }
   }
-  const hex = (n: number) => n.toString(16).toUpperCase()
-  return merge(ranges)
-    .map(([from, to]) => (from === to ? `U+${hex(from)}` : `U+${hex(from)}-${hex(to)}`))
-    .join(',')
+  return formatRanges(mergeRanges(ranges), ',')
 }
 
 /** A rule with another unicode-range. */
@@ -355,17 +352,6 @@ const withRange = (rule: string, range: string) =>
   unicodeRangeRE.test(rule)
     ? rule.replace(unicodeRangeRE, `unicode-range:${range}`)
     : rule.replace(/;?\s*\}$/, `;unicode-range:${range}}`)
-
-/** Sorted, merged ranges. */
-function merge(ranges: [number, number][] | number[][]) {
-  const merged: [number, number][] = []
-  for (const [from, to] of [...ranges].sort((a, b) => a[0] - b[0])) {
-    const last = merged.at(-1)
-    if (last && from <= last[1] + 1) last[1] = Math.max(last[1], to)
-    else merged.push([from, to])
-  }
-  return merged
-}
 
 /** The inline config of the build with the subsets: the same as this build's, from the same file. */
 function rebuildConfig(config: ResolvedConfig): InlineConfig {
