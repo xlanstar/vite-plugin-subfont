@@ -131,6 +131,13 @@ describe('scan', () => {
     expect(result.faces.map((face) => face.url)).toEqual(['css/f.woff2'])
   })
 
+  test('skips the widths no screen has, like those below a min-width of 0', async () => {
+    const css =
+      'i{display:none}@media (min-width:0px){.a{display:inline}}' +
+      '@media (width:1px){.b{display:inline}}@media (max-width:99999999px){.c{display:inline}}'
+    expect(await drawn('<i class="a">a</i><i class="b">b</i><i class="c">c</i>', css)).toBe('abc')
+  })
+
   test('scans above the widest media query, on screens wider than 1920px', async () => {
     const css = 'i{display:none}@media (max-width:2000px){b{display:none}i{display:inline}}'
     expect(await drawn('<i>a</i><b>b</b>', css)).toBe('ab')

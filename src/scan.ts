@@ -349,11 +349,15 @@ function collectFaces(): Face[] {
 /** Widths on both sides of every width media query, plus a phone and a wide screen. */
 function breakpoints() {
   const widths = new Set([320, 1920])
+  // Chromium's own limit.
+  const maxWidth = 10_000_000
   const add = (condition: string) => {
     if (!condition.includes('width')) return
     for (const [, n, unit] of condition.matchAll(/([\d.]+)(px|r?em)/g)) {
       const px = Math.ceil(Number(n) * (unit === 'px' ? 1 : 16))
-      widths.add(px - 1).add(px)
+      for (const width of [px - 1, px]) {
+        if (width > 0 && width <= maxWidth) widths.add(width)
+      }
     }
   }
   const walk = (rules: CSSRuleList) => {
@@ -377,6 +381,6 @@ function breakpoints() {
   for (const sheet of document.styleSheets) walkSheet(sheet)
   // Above the widest too, when it is wider than the wide screen.
   const widest = Math.max(...widths)
-  if (widest > 1920) widths.add(widest + 1)
+  if (widest > 1920 && widest < maxWidth) widths.add(widest + 1)
   return [...widths].sort((a, b) => a - b)
 }
