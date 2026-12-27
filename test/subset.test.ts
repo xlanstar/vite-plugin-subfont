@@ -131,13 +131,52 @@ describe('subset, attributing text to faces', () => {
     const texts: [Props, string][] = [
       [{}, 'a'],
       [{ style: 'italic' }, 'b'],
-      [{ style: 'oblique 10deg' }, 'c'],
+      [{ style: 'oblique' }, 'c'],
     ]
     expect((await run({ fonts, faces, texts })).kept).toEqual({
       'normal.woff2': 'a',
       'italic.woff2': 'bc',
     })
     expect((await run({ fonts, faces: [faces[0]], texts })).kept).toEqual({ 'normal.woff2': 'abc' })
+  })
+
+  // As measured in Chromium, where italic is 14 degrees.
+  test('matches oblique text and faces by their angle', async () => {
+    const styles = {
+      n: 'normal',
+      5: 'oblique 5deg',
+      d: 'oblique 13deg',
+      e: 'oblique 14deg',
+      o: 'oblique',
+      i: 'italic',
+      k: 'oblique 20deg',
+    }
+    const kept = async (...faceStyles: [string, string]) =>
+      (
+        await run({
+          fonts: { 'a.woff2': latin, 'b.woff2': serifOpsz },
+          faces: [
+            face('a.woff2', { style: faceStyles[0] }),
+            face('b.woff2', { style: faceStyles[1] }),
+          ],
+          texts: Object.entries(styles).map(([char, style]) => [{ style }, char]),
+        })
+      ).kept
+    expect(await kept('normal', 'italic')).toEqual({ 'a.woff2': '5dn', 'b.woff2': 'eiko' })
+    expect(await kept('italic', 'auto')).toEqual({ 'a.woff2': 'eiko', 'b.woff2': '5dn' })
+    expect(await kept('oblique 5deg', 'oblique 20deg')).toEqual({
+      'a.woff2': '5dn',
+      'b.woff2': 'eiko',
+    })
+    expect(await kept('italic', 'oblique 20deg 0.05turn')).toEqual({
+      'a.woff2': '5deino',
+      'b.woff2': 'k',
+    })
+    // Normal text matches both, see the ties below.
+    expect(await kept('normal', 'oblique 0deg 10deg')).toEqual({
+      'a.woff2': 'n',
+      'b.woff2': '5deikno',
+    })
   })
 
   test('matches the weight', async () => {

@@ -80,6 +80,16 @@ describe('parseCSS', () => {
     expect(faces.map((face) => face.stretch)).toEqual([expected])
   })
 
+  test.for([
+    ['auto', 'normal'],
+    ['italic', 'italic'],
+    ['oblique', 'oblique 14deg 14deg'],
+    ['oblique 5deg 0.25turn', 'oblique 5deg 0.25turn'],
+  ])('reads the font-style "%s" as %s', async ([style, expected]) => {
+    const { faces } = await parse({ 'a.css': face(`font-style:${style}`) })
+    expect(faces.map((face) => face.style)).toEqual([expected])
+  })
+
   test('the last declaration of a descriptor wins', async () => {
     const { faces } = await parse({ 'a.css': face('font-weight:400;font-weight:700') })
     expect(faces.map((face) => face.weight)).toEqual(['700'])

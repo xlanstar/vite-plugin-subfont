@@ -9,6 +9,7 @@ import { featureTags } from './subset.js'
 
 type LightningCSS = typeof import('lightningcss')
 type FontFaceProperty = import('lightningcss').FontFaceProperty
+type FontFaceStyle = Extract<FontFaceProperty, { type: 'font-style' }>['value']
 type FontWeight = import('lightningcss').FontWeight
 
 const origin = 'http://vite-plugin-subfont.test'
@@ -99,7 +100,7 @@ function toFace(properties: FontFaceProperty[], sheet: URL, base: URL): Face | u
         if (typeof property.value === 'string') face.family = property.value
         break
       case 'font-style':
-        face.style = property.value.type
+        face.style = styleText(property.value)
         break
       case 'font-weight': {
         const [min, max] = property.value.map(weightNumber)
@@ -130,6 +131,12 @@ function toFace(properties: FontFaceProperty[], sheet: URL, base: URL): Face | u
   if (!face.family || !face.url) return
   face.url = /^data:/i.test(face.url) ? 'data:' : relativeURL(new URL(face.url, sheet), base)
   return face
+}
+
+/** A `font-style` value as CSS, with the angles of `oblique`. */
+function styleText(style: FontFaceStyle) {
+  if (style.type !== 'oblique') return style.type
+  return ['oblique', ...style.value.map(({ type, value }) => `${value}${type}`)].join(' ')
 }
 
 /** A `font-weight` value as a number; relative ones, invalid in @font-face, count as normal. */

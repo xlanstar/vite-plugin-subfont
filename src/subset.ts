@@ -104,9 +104,11 @@ interface FontFile {
 }
 
 type Range = readonly [min: number, max: number]
-/** A face with its family in lower case, and its unicode-range, weight and stretch parsed. */
-interface KnownFace extends Omit<Face, 'weight' | 'stretch'> {
+/** A face with its family in lower case, and its unicode-range, style, weight and stretch parsed. */
+interface KnownFace extends Omit<Face, 'style' | 'weight' | 'stretch'> {
   ranges: number[][]
+  /** The slopes it is matched at, in degrees. */
+  style: Range
   /** The weights it is matched at. */
   weight: Range
   /** The widths it is matched at, in percent. */
@@ -259,6 +261,7 @@ function parseFaces(faces: Face[]): KnownFace[] {
       ...face,
       family: face.family.toLowerCase(),
       ranges: ranges(face),
+      style: slopeRange(face.style),
       weight: weight ?? [400, 400],
       stretch: stretch ?? [100, 100],
       axisRanges: { wght: weight ?? unbounded, wdth: stretch ?? unbounded },
@@ -273,6 +276,19 @@ function descriptorRange(value: string, keywords: Record<string, number>): Range
     .split(/\s+/)
     .map((part) => keywords[part] ?? parseFloat(part))
   return values.some(Number.isNaN) ? undefined : [Math.min(...values), Math.max(...values)]
+}
+
+const degrees: Record<string, number> = { deg: 1, grad: 0.9, rad: 180 / Math.PI, turn: 360 }
+/** The slope from which text is italic, and that of `italic` and `oblique`: browsers match them alike. */
+const italicSlope = 14
+
+/** The slopes of a `font-style`, in degrees: 0 for `normal` and `auto`. */
+function slopeRange(style: string): Range {
+  const angles = [...style.matchAll(/(-?[\d.]+)(deg|grad|rad|turn)/gi)].map(
+    ([, value, unit]) => Number(value) * degrees[unit.toLowerCase()],
+  )
+  if (angles.length) return [Math.min(...angles), Math.max(...angles)]
+  return /italic|oblique/i.test(style) ? [italicSlope, italicSlope] : [0, 0]
 }
 
 /** The features `font-variant` values and `font-feature-settings` turn on. */
@@ -307,7 +323,7 @@ function parseFontProps(key: string) {
   const props = {
     families: familyNames(family),
     weight: Number(weight),
-    italic: style !== 'normal',
+    slope: slopeRange(style)[0],
     stretch: parseFloat(stretch),
   }
   const settings: Record<string, number> = Object.fromEntries(
@@ -581,15 +597,13 @@ const draws = (face: KnownFace, files: Map<string, FontFile>, cp: number) =>
 function matchFaces(
   known: KnownFace[],
   family: string,
-  { weight, italic, stretch }: { weight: number; italic: boolean; stretch: number },
+  { weight, slope, stretch }: { weight: number; slope: number; stretch: number },
 ) {
   const faces = nearest(known.filter((face) => face.family === family).reverse(), (face) =>
     stretchDistance(face.stretch, stretch),
   )
-  const styled = faces.filter((face) => (face.style !== 'normal') === italic)
-  const matched = nearest(styled.length ? styled : faces, (face) =>
-    weightDistance(face.weight, weight),
-  )
+  const styled = nearest(faces, (face) => slopeDistance(face.style, slope))
+  const matched = nearest(styled, (face) => weightDistance(face.weight, weight))
   return groupFaces(matched, ({ stretch, style, weight }) => [stretch, style, weight])
 }
 
@@ -617,6 +631,19 @@ function stretchDistance([min, max]: Range, stretch: number) {
   if (min <= stretch && stretch <= max) return 0
   if (max < stretch) return stretch - max + (stretch <= 100 ? 0 : later)
   return min - stretch + (stretch <= 100 ? later : 0)
+}
+
+/**
+ * How far a slope range is from a slope: italic text looks for the steeper ones first, and other
+ * text for the flatter ones, but those that lean back last.
+ */
+function slopeDistance([min, max]: Range, slope: number) {
+  // Farther than any slope of the directions looked in before.
+  const later = 1000
+  if (min <= slope && slope <= max) return 0
+  if (slope >= italicSlope) return min > slope ? min - slope : slope - max + later
+  if (max < 0) return 2 * later - max
+  return max < slope ? slope - max : min - slope + later
 }
 
 /**
