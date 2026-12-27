@@ -57,8 +57,9 @@ export async function scan(outDir: string, base: string, click?: string): Promis
     const page = await context.newPage()
 
     const groups = new Map<string, PageGroup>()
+    const counters = predefinedCounters()
     const collect = async (texts: Texts) => {
-      for (const [key, chars] of await page.evaluate(collectText)) {
+      for (const [key, chars] of await page.evaluate(collectText, counters)) {
         const set = texts.get(key) ?? texts.set(key, new Set()).get(key)!
         for (const char of chars) set.add(char)
       }
@@ -167,6 +168,58 @@ function settle(page: Page) {
   )
 }
 
+/**
+ * The predefined counter styles, but the Latin and Greek ones: the characters they write numbers
+ * with, and what follows them in a list marker, as Chromium draws them. Those of the numbers up to
+ * 999, longer than any list is likely to be: the CJK ones have others for thousands and up. The
+ * styles that end sooner, like cjk-earthly-branch, go on as cjk-decimal.
+ */
+function predefinedCounters() {
+  const from = (first: number, count: number) =>
+    String.fromCodePoint(...Array.from({ length: count }, (_, i) => first + i))
+  const cjk = '〇一二三四五六七八九'
+  const chinese = '零一二三四五六七八九十百'
+  const hiragana =
+    'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわゐゑをん'
+  const katakana = hiragana.replace(/./g, (kana) => from(kana.codePointAt(0)! + 0x60, 1))
+  const styles: Record<string, [symbols: string, suffix: string]> = {
+    'cjk-decimal': [cjk, '、'],
+    'cjk-earthly-branch': [`子丑寅卯辰巳午未申酉戌亥${cjk}`, '、'],
+    'cjk-heavenly-stem': [`甲乙丙丁戊己庚辛壬癸${cjk}`, '、'],
+    'cjk-ideographic': [chinese, '、'],
+    'trad-chinese-informal': [chinese, '、'],
+    'simp-chinese-informal': [chinese, '、'],
+    'trad-chinese-formal': ['零壹貳參肆伍陸柒捌玖拾佰', '、'],
+    'simp-chinese-formal': ['零壹贰叁肆伍陆柒捌玖拾佰', '、'],
+    'japanese-informal': [`${cjk}十百`, '、'],
+    'japanese-formal': ['零壱弐参四伍六七八九拾百', '、'],
+    'korean-hangul-formal': ['영일이삼사오육칠팔구십백', ', '],
+    'korean-hanja-informal': [chinese, ', '],
+    'korean-hanja-formal': ['零壹貳參四五六七八九拾百', ', '],
+    hiragana: [hiragana, '、'],
+    'hiragana-iroha': [hiragana.slice(0, -1), '、'],
+    katakana: [katakana, '、'],
+    'katakana-iroha': [katakana.slice(0, -1), '、'],
+    hangul: ['가나다라마바사아자차카타파하', '. '],
+    'hangul-consonant': ['ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ', '. '],
+    hebrew: ['אבגדהוזחטיכלמנסעפצקרשת', '. '],
+    armenian: [from(0x531, 27), '. '],
+    'upper-armenian': [from(0x531, 27), '. '],
+    'lower-armenian': [from(0x561, 27), '. '],
+    georgian: ['აბგდევზჱთიკლმნჲოპჟრსტჳფქღყშ', '. '],
+    'ethiopic-numeric': [from(0x1369, 19), '/ '],
+  }
+  // The styles with ten digits, by their zero.
+  const zeros =
+    'arabic-indic 660 persian 6f0 urdu 6f0 devanagari 966 bengali 9e6 gurmukhi a66 gujarati ae6 ' +
+    'oriya b66 tamil be6 telugu c66 kannada ce6 malayalam d66 thai e50 lao ed0 tibetan f20 ' +
+    'myanmar 1040 khmer 17e0 cambodian 17e0 mongolian 1810'
+  for (const [, type, zero] of zeros.matchAll(/(\S+) (\S+)/g)) {
+    styles[type] = [from(parseInt(zero, 16), 10), '. ']
+  }
+  return styles
+}
+
 // The functions below run in the page, so they only use what is defined inside them.
 
 function recordCanvasText() {
@@ -182,7 +235,7 @@ function recordCanvasText() {
   }
 }
 
-function collectText(): [string, string][] {
+function collectText(predefined: ReturnType<typeof predefinedCounters>): [string, string][] {
   const texts = new Map<string, Set<string>>()
   const language = (el: Element) => el.closest('[lang]')?.getAttribute('lang')?.toLowerCase() ?? ''
   // The case of some letters depends on the language, like Turkish i and Greek accents.
@@ -249,14 +302,82 @@ function collectText(): [string, string][] {
     'disclosure-open': '',
     'disclosure-closed': '',
   }
-  // Counter styles: a bullet, or the digits or letters of any number.
-  const counter = (type: string) => {
-    if (type === 'none') return ''
-    if (type in bullets) return bullets[type]
-    if (type.includes('roman')) return 'ivxlcdmIVXLCDM'
-    if (/alpha|latin/.test(type)) return 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
-    if (type.includes('greek')) return 'αβγδεζηθικλμνξοπρστυφχψω'
-    return '0123456789'
+  // The @counter-style rules that apply, by name as computed styles write it. More than one may
+  // have it, in cascade layers. Without symbols, they aren't valid.
+  const counterRules = new Map<string, CSSCounterStyleRule[]>()
+  const addCounterRules = (sheet: CSSStyleSheet | null) => {
+    const walk = (rules: CSSRuleList) => {
+      for (const rule of rules) {
+        if (rule instanceof CSSCounterStyleRule) {
+          const { name, system, symbols, additiveSymbols } = rule
+          if (!symbols && !additiveSymbols && !system.startsWith('extends')) continue
+          const key = CSS.escape(name)
+          counterRules.set(key, [...(counterRules.get(key) ?? []), rule])
+        } else if (rule instanceof CSSImportRule) addCounterRules(rule.styleSheet)
+        else if (rule instanceof CSSMediaRule && !matchMedia(rule.conditionText).matches) continue
+        else if (rule instanceof CSSGroupingRule) walk(rule.cssRules)
+      }
+    }
+    if (!sheet || !matchMedia(sheet.media.mediaText).matches) return
+    try {
+      walk(sheet.cssRules)
+    } catch {
+      // From another origin, see collectFaces.
+    }
+  }
+  for (const sheet of document.styleSheets) addCounterRules(sheet)
+  // The strings and identifiers of a descriptor of @counter-style, without its numbers.
+  const symbolsOf = (value: string) =>
+    [...value.matchAll(/"((?:[^"\\]|\\.)*)"|([^\s",]+)/g)]
+      .map(([, string, name = '']) => string ?? (/^\d+$/.test(name) ? '' : name))
+      .map(unescape)
+      .join('')
+  // The characters a counter style writes numbers with, and those around them in a marker.
+  interface Counter {
+    symbols: string
+    prefix: string
+    suffix: string
+  }
+  const counter = (type: string, seen: string[] = []): Counter => {
+    const rules = seen.includes(type) ? [] : counterRules.get(type)
+    if (rules?.length) {
+      const styles = rules.map((rule) => customCounter(rule, [...seen, type]))
+      const all = (part: keyof Counter) => styles.map((style) => style[part]).join('')
+      return { symbols: all('symbols'), prefix: all('prefix'), suffix: all('suffix') }
+    }
+    if (type === 'none') return { symbols: '', prefix: '', suffix: '' }
+    const inline = /^symbols\((\w*)(.*)\)$/.exec(type)
+    let [symbols, suffix] = predefined[type] ?? ['0123456789', '. ']
+    if (type in bullets) [symbols, suffix] = [bullets[type], ' ']
+    if (inline) {
+      suffix = ' '
+      symbols = symbolsOf(inline[2]) + (inline[1] === 'fixed' ? symbols : '')
+    }
+    // The letters of any number.
+    if (/^(lower|upper)-roman$/.test(type)) symbols = 'ivxlcdmIVXLCDM'
+    if (/^(lower|upper)-(alpha|latin)$/.test(type)) {
+      symbols = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'
+    }
+    if (type === 'lower-greek') symbols = 'αβγδεζηθικλμνξοπρστυφχψω'
+    return { symbols, prefix: '', suffix }
+  }
+  const customCounter = (rule: CSSCounterStyleRule, seen: string[]): Counter => {
+    const { system, symbols, additiveSymbols, negative, pad, range, fallback } = rule
+    const extended = /^extends (.+)/.exec(system)?.[1]
+    const base = counter(extended ?? 'decimal', seen)
+    // It can't write every number of a list: the others are in its fallback.
+    const partial =
+      system.startsWith('fixed') ||
+      (range && !/^(auto|(infinite|-\d+|0|1) infinite)$/.test(range)) ||
+      (additiveSymbols && !/\b1 /.test(additiveSymbols))
+    return {
+      symbols:
+        (extended ? base.symbols : '') +
+        [symbols, additiveSymbols, negative, pad].map(symbolsOf).join('') +
+        (partial ? counter(fallback || 'decimal', seen).symbols : ''),
+      prefix: rule.prefix ? symbolsOf(rule.prefix) : base.prefix,
+      suffix: rule.suffix ? symbolsOf(rule.suffix) : base.suffix,
+    }
   }
   // The quotes Chromium draws under `quotes: auto`, by language.
   const autoQuotes: [RegExp, string][] = [
@@ -280,20 +401,22 @@ function collectText(): [string, string][] {
   const content = (value: string, el: Element, quotesValue = 'none'): string =>
     [
       ...value.matchAll(
-        /(?:url|type)\("(?:[^"\\]|\\.)*"\)|\/ (?:"|counter)[^]*|"((?:[^"\\]|\\.)*)"|attr\(\s*([\w-]+)\s*\)|counters?\(\s*[^\s,)]+\s*(?:,\s*"((?:[^"\\]|\\.)*)"\s*)?(?:,\s*([\w-]+)\s*)?\)|(?:open|close)-quote/g,
+        /(?:url|type)\("(?:[^"\\]|\\.)*"\)|\/ (?:"|counter)[^]*|"((?:[^"\\]|\\.)*)"|attr\(\s*([\w-]+)\s*\)|counters?\(\s*[^\s,)]+\s*(?:,\s*"((?:[^"\\]|\\.)*)"\s*)?(?:,\s*(symbols\((?:"(?:[^"\\]|\\.)*"|[^")])*\)|[^\s,)]+)\s*)?\)|(?:open|close)-quote/g,
       ),
     ]
       .map(([token, string, attr, separator = '', type = 'decimal']) => {
         if (string !== undefined) return unescape(string)
         if (attr) return el.getAttribute(attr) ?? ''
-        if (token.startsWith('counter')) return unescape(separator) + counter(type)
+        if (token.startsWith('counter')) return unescape(separator) + counter(type).symbols
         return token.endsWith('-quote') ? quotes(quotesValue, el) : ''
       })
       .join('')
   // List markers without `content`: a counter style, or a "string". The bullets are shapes here.
   const marker = (type: string, el: Element) => {
     if (type.startsWith('"')) return content(type, el)
-    return type === 'none' || type in bullets ? '' : `${counter(type)}. `
+    if (type in bullets) return ''
+    const { symbols, prefix, suffix } = counter(type)
+    return prefix + symbols + suffix
   }
   // The fields that show their value in another way, or not at all.
   const undrawnValues = ['checkbox', 'radio', 'range', 'color', 'file', 'image']

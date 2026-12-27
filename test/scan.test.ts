@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { chromium } from 'playwright'
 import { describe, expect, test } from 'vitest'
 import { type FontProps, resolveFile, scan } from '../dist/scan.js'
 import { folder, sortedChars } from './helpers.js'
@@ -343,6 +344,7 @@ describe('scan', () => {
       'counters(a, "/", circle)': '/◦',
       'counter(a, square)': '■',
       'counter(a, disclosure-open)': '',
+      'counter(a, none)': '',
       // Inside a string, it is text.
       '"counter(a)"': 'counter(a)',
     }
@@ -395,6 +397,135 @@ describe('scan', () => {
         })),
       ),
     ).toEqual(Object.values(markers).map(sortedChars))
+  })
+
+  test('keeps the characters of list markers and counters in other scripts', async () => {
+    const styles = {
+      'cjk-decimal': '〇一二三四五六七八九',
+      // To 999, past which they need 千, 萬 and 億.
+      'cjk-ideographic': '零一二三四五六七八九十百',
+      'simp-chinese-formal': '零壹贰叁肆伍陆柒捌玖拾佰',
+      'japanese-formal': '零壱弐参四伍六七八九拾百',
+      // Then as cjk-decimal.
+      'cjk-heavenly-stem': '甲乙丙丁戊己庚辛壬癸〇一二三四五六七八九',
+      thai: '๐๑๒๓๔๕๖๗๘๙',
+    }
+    const counters = Object.keys(styles).map((type) => ({
+      body: '<p></p>',
+      css: `p::before{content:counter(a, ${type})}`,
+    }))
+    const markers = Object.keys(styles).map((type) => ({
+      body: '<ul><li></li></ul>',
+      css: `li{list-style-type:${type}}`,
+    }))
+    const suffixes = ['、', '、', '、', '、', '、', '.']
+    expect(await drawnEach([...counters, ...markers])).toEqual(
+      [
+        ...Object.values(styles),
+        ...Object.values(styles).map((chars, i) => chars + suffixes[i]),
+      ].map(sortedChars),
+    )
+  })
+
+  test('keeps those Chromium draws in list markers, in the styles it has', async () => {
+    const styles = [
+      ...['decimal', 'cjk-decimal', 'cjk-ideographic', 'cjk-earthly-branch', 'cjk-heavenly-stem'],
+      ...['trad-chinese-informal', 'trad-chinese-formal', 'simp-chinese-informal'],
+      ...['simp-chinese-formal', 'japanese-informal', 'japanese-formal', 'korean-hangul-formal'],
+      ...['korean-hanja-informal', 'korean-hanja-formal', 'hiragana', 'hiragana-iroha'],
+      ...['katakana', 'katakana-iroha', 'hangul', 'hangul-consonant', 'hebrew', 'armenian'],
+      ...['upper-armenian', 'lower-armenian', 'georgian', 'ethiopic-numeric', 'arabic-indic'],
+      ...['persian', 'urdu', 'bengali', 'cambodian', 'khmer', 'devanagari', 'gujarati'],
+      ...['gurmukhi', 'kannada', 'lao', 'malayalam', 'mongolian', 'myanmar', 'oriya', 'tamil'],
+      ...['telugu', 'thai', 'tibetan'],
+    ]
+    const numbers = Array.from({ length: 48 }, (_, i) => i + 1)
+    numbers.push(...[50, 60, 70, 80, 90, 101, 200, 300, 400, 500, 600, 700, 800, 900])
+    // Without the zeros.
+    const chars = (text: string) => sortedChars(text.replace(/[\s0〇零영]/g, ''))
+    const drawn: string[] = []
+    const browser = await chromium.launch()
+    try {
+      const page = await browser.newPage()
+      const cdp = await page.context().newCDPSession(page)
+      const items = numbers.map((n) => `<li value="${n}">x</li>`).join('')
+      const list = (type: string) => `<ol style="list-style-type:${type}">${items}</ol>`
+      await page.setContent(styles.map(list).join(''))
+      const { nodes } = await cdp.send('Accessibility.getFullAXTree')
+      const markers = nodes.flatMap(({ role, name }) =>
+        role?.value === 'ListMarker' ? [String(name?.value)] : [],
+      )
+      for (const i of styles.keys()) {
+        drawn.push(chars(markers.slice(i * numbers.length, (i + 1) * numbers.length).join('')))
+      }
+    } finally {
+      await browser.close()
+    }
+    const markup = (type: string, i: number) =>
+      `<ul style="font-family:F${i};list-style-type:${type}"><li></li></ul>`
+    const result = await scanFiles({ 'index.html': html(styles.map(markup).join('')) })
+    const scanned = styles.map((_, i) => textIn(result, `F${i}`))
+    const byStyle = (texts: string[]) =>
+      Object.fromEntries(texts.map((text, i) => [styles[i], chars(text)]))
+    expect(byStyle(scanned)).toEqual(byStyle(drawn))
+  })
+
+  // As measured in Chromium, but for the negative sign.
+  test('reads the @counter-style rules', async () => {
+    const digits = '0123456789'
+    const cases: [rules: string, marker: string, counter: string][] = [
+      ['x{system:cyclic;symbols:"①" \\4e19 b;prefix:"第";suffix:"章"}', '第①丙b章', '①丙b'],
+      ['x{system:cyclic;symbols:"a" "\\"\\\\"}', 'a"\\.', 'a"\\'],
+      ['x{system:additive;additive-symbols:10 "X", 1 "I"}', 'XI.', 'XI'],
+      ['x{system:numeric;symbols:"a" "b";negative:"(" ")";pad:3 "c"}', 'ab()c.', 'ab()c'],
+      // The numbers out of its range, by default as decimal.
+      ['x{system:fixed;symbols:"a";fallback:cjk-decimal}', 'a〇一二三四五六七八九.', ''],
+      ['x{system:cyclic;symbols:"a";range:1 2}', `a${digits}.`, ''],
+      ['x{system:cyclic;symbols:"a";range:1 infinite}', 'a.', ''],
+      ['x{system:extends y;suffix:")"}y{symbols:"a";prefix:"<"}', '<a)', 'a'],
+      ['x{system:extends trad-chinese-formal}', '零壹貳參肆伍陸柒捌玖拾佰、', ''],
+      ['x{system:extends y;prefix:"<"}y{system:extends x}', `<${digits}.`, digits],
+      ['x{symbols:"a"}@media print{@counter-style x{symbols:"b"}}', 'a.', ''],
+      ['x{symbols:"a"}@media screen{@counter-style x{symbols:"b"}}', 'ab.', ''],
+      ['lower-roman{symbols:"R"}', 'R.', ''],
+      // Not valid, or not there.
+      ['x{system:cyclic}', `${digits}.`, digits],
+      ['y{symbols:"a"}', `${digits}.`, digits],
+    ]
+    const rules = (css: string) => `@counter-style ${css.replace(/\}y/g, '}@counter-style y')}`
+    const name = (css: string) => (css.startsWith('lower') ? 'lower-roman' : 'x')
+    expect(
+      await drawnEach(
+        cases.map(([css]) => ({
+          body: '<ul><li></li></ul>',
+          css: `${rules(css)}li{list-style-type:${name(css)}}`,
+        })),
+      ),
+    ).toEqual(cases.map(([, marker]) => sortedChars(marker)))
+    const counters = cases.filter(([, , counter]) => counter)
+    expect(
+      await drawnEach(
+        counters.map(([css]) => ({
+          body: '<p></p>',
+          css: `${rules(css)}p::before{content:counter(a, ${name(css)})}`,
+        })),
+      ),
+    ).toEqual(counters.map(([, , counter]) => sortedChars(counter)))
+  })
+
+  test('reads the counter styles with names of any characters, and symbols()', async () => {
+    const css =
+      '@counter-style 甲乙{symbols:"a"}@counter-style a\\.b{symbols:"b"}' +
+      'i::before{content:counters(x, "-", 甲乙)}b::before{content:counter(x, a\\.b)}'
+    expect(
+      await drawnEach([
+        { body: '<i></i><b></b>', css },
+        {
+          body: '<ul><li></li></ul><b></b>',
+          css: 'li{list-style-type:symbols(cyclic "*" ")")}b::before{content:counter(x, symbols("†" ")"))"‡"}',
+        },
+      ]),
+    ).toEqual(['-ab', ')*†‡'].map(sortedChars))
   })
 
   test('reads the content of ::marker', async () => {

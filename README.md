@@ -220,6 +220,8 @@ Vite then emits the font with a hashed name and the plugin subsets it, while
   users, behind hovers or several clicks) falls back to the next font in the `font-family` list
   for the missing characters, or to the original with `fallback`.
 - Canvas text is only seen through `fillText` and `strokeText`.
+- List markers and counters in the CJK and other non-Latin counter styles keep the characters of
+  the numbers up to 999. The `ethiopic-halehame` styles are read as `decimal`.
 - Only fonts Vite emits from your sources are subset; fonts in `public/` (see
   [Fonts in `public/`](#fonts-in-public)) or loaded from other origins are left alone.
 - With `scan: false`, only the `@font-face` rules of `.css` files in the client `outDir` are
