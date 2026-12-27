@@ -382,6 +382,13 @@ describe('scan', () => {
     expect(await drawn('a<img src="/100%.png">')).toBe('a')
   })
 
+  test('reads the pages without a charset as UTF-8, with their stylesheets', async () => {
+    const page = '<link rel="stylesheet" href="/a.css"><body>關於'
+    const css = 'body{font-family:F}p::before{content:"→"}'
+    const result = await scanFiles({ 'index.html': `${page}<p>`, 'a.css': css })
+    expect(textIn(result, 'F')).toBe(sortedChars('關於→'))
+  })
+
   test('scans the pages whose names need encoding, or are also a folder', async () => {
     const css = 'body{font-family:F}'
     const result = await scanFiles({

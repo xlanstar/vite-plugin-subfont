@@ -117,7 +117,10 @@ async function serve(route: Route, outDir: string, baseURL: URL) {
     return route.abort()
   }
   const file = await resolveFile(outDir, decodePath(url.pathname.slice(baseURL.pathname.length)))
-  return route.fulfill(file ? { path: file } : { status: 404 })
+  if (!file) return route.fulfill({ status: 404 })
+  // Without a charset, Chromium guesses that of a page with no `<meta charset>`.
+  const contentType = file.endsWith('.html') ? 'text/html; charset=utf-8' : undefined
+  return route.fulfill({ path: file, contentType })
 }
 
 /** The file in outDir a static file server answers a URL path with: `a`, `a/index.html` or `a.html`. */
