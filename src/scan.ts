@@ -237,7 +237,18 @@ function recordCanvasText() {
 
 function collectText(predefined: ReturnType<typeof predefinedCounters>): [string, string][] {
   const texts = new Map<string, Set<string>>()
-  const language = (el: Element) => el.closest('[lang]')?.getAttribute('lang')?.toLowerCase() ?? ''
+  // The element whose box a node is drawn in, and whose styles and language it inherits: its
+  // slot, or the host of its shadow root. Null when it isn't drawn: beside a shadow root without
+  // a slot, or in a slot that has others.
+  const parentOf = (node: Element | Text): Element | null => {
+    if (node.assignedSlot) return node.assignedSlot
+    const parent = node.parentNode
+    if (parent instanceof ShadowRoot) return parent.host
+    if (!(parent instanceof Element) || parent.shadowRoot) return null
+    return parent instanceof HTMLSlotElement && parent.assignedNodes().length ? null : parent
+  }
+  const language = (el: Element | null): string =>
+    el ? (el.getAttribute('lang')?.toLowerCase() ?? language(parentOf(el))) : ''
   // The case of some letters depends on the language, like Turkish i and Greek accents.
   const locale = (el: Element) => {
     try {
@@ -288,8 +299,17 @@ function collectText(predefined: ReturnType<typeof predefinedCounters>): [string
   // An element without a box (`display: contents`) draws its text in its nearest ancestor's.
   const visible = (el: Element | null): boolean =>
     el && getComputedStyle(el).display === 'contents'
-      ? visible(el.parentElement)
+      ? visible(parentOf(el))
       : !!el?.checkVisibility()
+  // The page and the open shadow roots in it, each after the one its host is in.
+  const roots: (Document | ShadowRoot)[] = [document]
+  const elements: Element[] = []
+  for (const root of roots) {
+    for (const el of root.querySelectorAll(root === document ? 'html, body, body *' : '*')) {
+      elements.push(el)
+      if (el.shadowRoot) roots.push(el.shadowRoot)
+    }
+  }
   const unescape = (string: string) =>
     string
       .replace(/\\([\da-f]{1,6})\s?/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
@@ -302,10 +322,10 @@ function collectText(predefined: ReturnType<typeof predefinedCounters>): [string
     'disclosure-open': '',
     'disclosure-closed': '',
   }
-  // The @counter-style rules that apply, by name as computed styles write it. More than one may
-  // have it, in cascade layers. Without symbols, they aren't valid.
-  const counterRules = new Map<string, CSSCounterStyleRule[]>()
-  const addCounterRules = (sheet: CSSStyleSheet | null) => {
+  // The @counter-style rules that apply in a root, by name as computed styles write it. More than
+  // one may have it, in cascade layers. Without symbols, they aren't valid.
+  type CounterRules = Map<string, CSSCounterStyleRule[]>
+  const addCounterRules = (counterRules: CounterRules, sheet: CSSStyleSheet | null) => {
     const walk = (rules: CSSRuleList) => {
       for (const rule of rules) {
         if (rule instanceof CSSCounterStyleRule) {
@@ -313,7 +333,7 @@ function collectText(predefined: ReturnType<typeof predefinedCounters>): [string
           if (!symbols && !additiveSymbols && !system.startsWith('extends')) continue
           const key = CSS.escape(name)
           counterRules.set(key, [...(counterRules.get(key) ?? []), rule])
-        } else if (rule instanceof CSSImportRule) addCounterRules(rule.styleSheet)
+        } else if (rule instanceof CSSImportRule) addCounterRules(counterRules, rule.styleSheet)
         else if (rule instanceof CSSMediaRule && !matchMedia(rule.conditionText).matches) continue
         else if (rule instanceof CSSGroupingRule) walk(rule.cssRules)
       }
@@ -325,7 +345,16 @@ function collectText(predefined: ReturnType<typeof predefinedCounters>): [string
       // From another origin, see collectFaces.
     }
   }
-  for (const sheet of document.styleSheets) addCounterRules(sheet)
+  // Those of a shadow root come before those of the root its host is in.
+  const counterRulesIn = new Map<Node, CounterRules>()
+  for (const root of roots) {
+    const own: CounterRules = new Map()
+    for (const sheet of [...root.styleSheets, ...root.adoptedStyleSheets]) {
+      addCounterRules(own, sheet)
+    }
+    const outer = root instanceof ShadowRoot ? counterRulesIn.get(root.host.getRootNode()) : []
+    counterRulesIn.set(root, new Map([...(outer ?? []), ...own]))
+  }
   // The strings and identifiers of a descriptor of @counter-style, without its numbers.
   const symbolsOf = (value: string) =>
     [...value.matchAll(/"((?:[^"\\]|\\.)*)"|([^\s",]+)/g)]
@@ -338,10 +367,10 @@ function collectText(predefined: ReturnType<typeof predefinedCounters>): [string
     prefix: string
     suffix: string
   }
-  const counter = (type: string, seen: string[] = []): Counter => {
-    const rules = seen.includes(type) ? [] : counterRules.get(type)
+  const counter = (type: string, el: Element, seen: string[] = []): Counter => {
+    const rules = seen.includes(type) ? [] : counterRulesIn.get(el.getRootNode())?.get(type)
     if (rules?.length) {
-      const styles = rules.map((rule) => customCounter(rule, [...seen, type]))
+      const styles = rules.map((rule) => customCounter(rule, el, [...seen, type]))
       const all = (part: keyof Counter) => styles.map((style) => style[part]).join('')
       return { symbols: all('symbols'), prefix: all('prefix'), suffix: all('suffix') }
     }
@@ -361,10 +390,10 @@ function collectText(predefined: ReturnType<typeof predefinedCounters>): [string
     if (type === 'lower-greek') symbols = 'αβγδεζηθικλμνξοπρστυφχψω'
     return { symbols, prefix: '', suffix }
   }
-  const customCounter = (rule: CSSCounterStyleRule, seen: string[]): Counter => {
+  const customCounter = (rule: CSSCounterStyleRule, el: Element, seen: string[]): Counter => {
     const { system, symbols, additiveSymbols, negative, pad, range, fallback } = rule
     const extended = /^extends (.+)/.exec(system)?.[1]
-    const base = counter(extended ?? 'decimal', seen)
+    const base = counter(extended ?? 'decimal', el, seen)
     // It can't write every number of a list: the others are in its fallback.
     const partial =
       system.startsWith('fixed') ||
@@ -374,7 +403,7 @@ function collectText(predefined: ReturnType<typeof predefinedCounters>): [string
       symbols:
         (extended ? base.symbols : '') +
         [symbols, additiveSymbols, negative, pad].map(symbolsOf).join('') +
-        (partial ? counter(fallback || 'decimal', seen).symbols : ''),
+        (partial ? counter(fallback || 'decimal', el, seen).symbols : ''),
       prefix: rule.prefix ? symbolsOf(rule.prefix) : base.prefix,
       suffix: rule.suffix ? symbolsOf(rule.suffix) : base.suffix,
     }
@@ -407,7 +436,7 @@ function collectText(predefined: ReturnType<typeof predefinedCounters>): [string
       .map(([token, string, attr, separator = '', type = 'decimal']) => {
         if (string !== undefined) return unescape(string)
         if (attr) return el.getAttribute(attr) ?? ''
-        if (token.startsWith('counter')) return unescape(separator) + counter(type).symbols
+        if (token.startsWith('counter')) return unescape(separator) + counter(type, el).symbols
         return token.endsWith('-quote') ? quotes(quotesValue, el) : ''
       })
       .join('')
@@ -415,7 +444,7 @@ function collectText(predefined: ReturnType<typeof predefinedCounters>): [string
   const marker = (type: string, el: Element) => {
     if (type.startsWith('"')) return content(type, el)
     if (type in bullets) return ''
-    const { symbols, prefix, suffix } = counter(type)
+    const { symbols, prefix, suffix } = counter(type, el)
     return prefix + symbols + suffix
   }
   // The fields that show their value in another way, or not at all.
@@ -444,7 +473,8 @@ function collectText(predefined: ReturnType<typeof predefinedCounters>): [string
     const style = getComputedStyle(el)
     let styles: [DrawnStyle, DrawnStyle] | undefined
     if (inlineDisplay.test(style.display)) {
-      styles = el.parentElement ? firstLine(el.parentElement) : undefined
+      const parent = parentOf(el)
+      styles = parent ? firstLine(parent) : undefined
     } else if (blockDisplay.test(style.display)) {
       const line = getComputedStyle(el, '::first-line')
       if (!drawnAlike(line, style)) styles = [line, style]
@@ -476,7 +506,8 @@ function collectText(predefined: ReturnType<typeof predefinedCounters>): [string
     if (!visible(el)) return ''
     const [, before] = generated(el, '::before')
     if (before.trim()) return before
-    for (const node of el.childNodes) {
+    const slotted = el instanceof HTMLSlotElement ? el.assignedNodes() : []
+    for (const node of slotted.length ? slotted : (el.shadowRoot ?? el).childNodes) {
       if (node instanceof Element) {
         const { float, position } = getComputedStyle(node)
         // Out of the line.
@@ -496,18 +527,24 @@ function collectText(predefined: ReturnType<typeof predefinedCounters>): [string
     return generated(el, '::after')[1]
   }
 
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const el = node.parentElement
+  const textNodes = roots.flatMap((root) => {
+    const nodes: Text[] = []
+    const start = root === document ? document.body : root
+    const walker = document.createTreeWalker(start, NodeFilter.SHOW_TEXT)
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text)
+    return nodes
+  })
+  for (const node of textNodes) {
+    const el = parentOf(node)
     if (!el || !visible(el)) continue
     const style = getComputedStyle(el)
-    const text = (node as Text).data
+    const text = node.data
     addInLine(style, text, el)
     // Broken with a hyphen, or a hyphen-minus when the font has none.
     const hyphenated = style.hyphens === 'auto' || text.includes('\u00ad')
     if (hyphenated && style.hyphens !== 'none') addInLine(style, '\u2010-', el)
   }
-  for (const el of document.querySelectorAll('html, body, body *')) {
+  for (const el of elements) {
     if (!visible(el)) continue
     const elStyle = getComputedStyle(el)
     const { display, textOverflow, webkitLineClamp } = elStyle
@@ -581,7 +618,10 @@ function collectFaces(): Face[] {
       // From another origin, which the scan doesn't load.
     }
   }
-  for (const sheet of document.styleSheets) walkSheet(sheet, document.baseURI)
+  // Not those of shadow roots, whose rules define no font.
+  for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) {
+    walkSheet(sheet, document.baseURI)
+  }
   return faces
 }
 
@@ -617,7 +657,13 @@ function breakpoints() {
       // From another origin, see collectFaces.
     }
   }
-  for (const sheet of document.styleSheets) walkSheet(sheet)
+  const walkRoot = (root: Document | ShadowRoot) => {
+    for (const sheet of [...root.styleSheets, ...root.adoptedStyleSheets]) walkSheet(sheet)
+    for (const el of root.querySelectorAll('*')) {
+      if (el.shadowRoot) walkRoot(el.shadowRoot)
+    }
+  }
+  walkRoot(document)
   // Above the widest too, when it is wider than the wide screen.
   const widest = Math.max(...widths)
   if (widest > 1920 && widest < maxWidth) widths.add(widest + 1)

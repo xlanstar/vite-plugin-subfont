@@ -187,7 +187,7 @@ Vite then emits the font with a hashed name and the plugin subsets it, while
    `font-feature-settings`) and `text-transform`, plus `::before` and `::after` content with its
    counters and quotes, list markers, the font properties of `::first-letter` and `::first-line`,
    input values and placeholders, select options, the hyphens and ellipses browsers insert, and
-   canvas `fillText`/`strokeText` calls.
+   canvas `fillText`/`strokeText` calls, in open shadow roots too.
 2. **Attribute.** Each character is matched to the `@font-face` the browser draws it with, among
    those of its page: families in order, a family's rules by width, style and nearest weight, the
    later ones first, then `unicode-range` and the font's own character map. A letter the font
@@ -219,6 +219,7 @@ Vite then emits the font with a hashed name and the plugin subsets it, while
   `click`, plus the characters of `include` and `text`. Other text (fetched at runtime, typed by
   users, behind hovers or several clicks) falls back to the next font in the `font-family` list
   for the missing characters, or to the original with `fallback`.
+- The text of closed shadow roots isn't seen, nor are the media queries of their stylesheets.
 - Canvas text is only seen through `fillText` and `strokeText`.
 - List markers and counters in the CJK and other non-Latin counter styles keep the characters of
   the numbers up to 999. The `ethiopic-halehame` styles are read as `decimal`.

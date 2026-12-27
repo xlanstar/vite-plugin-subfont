@@ -584,6 +584,83 @@ describe('scan', () => {
     ).toEqual(['a….', 'a….', 'a‐-', 'a\u00adb‐-', 'a\u00adb'].map(sortedChars))
   })
 
+  test('reads the open shadow roots', async () => {
+    const root = (content: string) => `<template shadowrootmode="open">${content}</template>`
+    const cases: [body: string, expected: string, css?: string][] = [
+      ['<div>x<b>x</b><template shadowrootmode="open">a<b>b</b></template></div>', 'ab'],
+      [
+        `<div>${root('<style>p::before{content:"b"}</style><p>a</p><input value="c" style="font:inherit">')}</div>`,
+        'abc',
+      ],
+      [`<div>${root(`<i>a</i><div>${root('<b>b</b>')}</div>`)}</div>`, 'ab'],
+      [`<div hidden>${root('<b>x</b>')}</div>a`, 'a'],
+      // Without boxes up to the page.
+      [`<div>${root('a<i>b</i>')}</div>`, 'ab', 'div{display:contents}'],
+      // Slots draw their own content only when nothing is slotted.
+      [`<div>a<b>b</b>${root('<slot>x<i>x</i></slot>')}</div>`, 'ab'],
+      [
+        `<div><i slot="s">a</i><i>x</i>${root('<slot name="s"></slot><slot name="t">b</slot>')}</div>`,
+        'ab',
+      ],
+      [`<div>x${root('<slot style="display:none"></slot>')}</div>`, ''],
+      [`<div lang="tr">${root('<p style="text-transform:uppercase">i</p>')}</div>`, 'iİ'],
+      [`<div lang="fr">${root('<q></q>')}</div>`, '«»‹›'],
+      // The @counter-style rules of a root are its own, those of the page are for all.
+      [
+        '<ul><li></li></ul><div>' +
+          root(
+            '<style>@counter-style lower-roman{symbols:"a"}ul{list-style-type:lower-roman}</style><ul><li></li></ul>',
+          ) +
+          '</div>',
+        'aivxlcdmIVXLCDM.',
+        'li{list-style-type:lower-roman}',
+      ],
+      [
+        `<div>${root('<ul style="list-style-type:x"><li></li></ul>')}</div>`,
+        'a.',
+        '@counter-style x{symbols:"a"}',
+      ],
+    ]
+    expect(await drawnEach(cases.map(([body, , css]) => ({ body, css })))).toEqual(
+      cases.map(([, expected]) => sortedChars(expected)),
+    )
+  })
+
+  test('reads slotted text in the font of its slot', async () => {
+    const shadow =
+      '<template shadowrootmode="open"><b style="font-family:G"><slot></slot></b></template>'
+    const css = 'body{font-family:F}i{font-family:I}p::first-letter{font-family:L}'
+    const result = await scanFiles({
+      'index.html': html(`<div>ab<i>c</i>${shadow}</div><p><span>de${shadow}</span></p>`, css),
+    })
+    expect(['F', 'G', 'I', 'L'].map((family) => textIn(result, family))).toEqual([
+      '',
+      'abde',
+      'c',
+      'd',
+    ])
+  })
+
+  // As measured in Chromium, the @font-face rules of shadow roots define no font.
+  test('reads the stylesheets of shadow roots, and the adopted ones', async () => {
+    const script =
+      'const adopt = (root, css) => { const sheet = new CSSStyleSheet(); sheet.replaceSync(css);' +
+      'root.adoptedStyleSheets = [sheet] };' +
+      'adopt(document, "@font-face{font-family:F;src:url(/page.woff2)}' +
+      "@media (width:700px){.a{display:inline!important}}@counter-style x{symbols:'x'}\");" +
+      'const root = document.querySelector("div").attachShadow({ mode: "open" });' +
+      'root.innerHTML = "<style>i{display:none}@font-face{font-family:F;src:url(/root.woff2)}' +
+      '@media (width:800px){.b{display:inline}}</style><i class=b>b</i><i class=c>c</i>";' +
+      'adopt(root, "@font-face{font-family:F;src:url(/adopted.woff2)}' +
+      '@media (width:900px){.c{display:inline}}")'
+    const css = 'body{font-family:F}i{display:none}p::before{content:counter(a, x)}'
+    const [group] = await scanFiles({
+      'index.html': html(`<i class="a">a</i><p></p><div></div><script>${script}</script>`, css),
+    })
+    expect(textIn([group], 'F')).toBe('abcx')
+    expect(group.faces.map((face) => face.url)).toEqual(['page.woff2'])
+  })
+
   test('records the text drawn on canvases, with its font', async () => {
     const script =
       'const c=document.createElement("canvas").getContext("2d");' +
