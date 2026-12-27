@@ -4,7 +4,7 @@ import subsetFont from 'subset-font'
 import { describe, expect, test } from 'vitest'
 import type { Face, PageGroup } from '../dist/scan.js'
 import { type SubsetOptions, featureTags, subset } from '../dist/subset.js'
-import { axesOf, charsOf, folder, fontFile, fontProps, openFont } from './helpers.js'
+import { axesOf, charsOf, folder, fontProps, openFont, readFont } from './helpers.js'
 
 // Subsets fonts for faces and texts given as the scan would.
 
@@ -22,6 +22,8 @@ const face = (url: string, descriptors: Partial<Face> = {}): Face => ({
   url,
   ...descriptors,
 })
+
+const codePoints = (text: string) => new Set([...text].map((char) => char.codePointAt(0)!))
 
 type Props = NonNullable<Parameters<typeof fontProps>[0]>
 
@@ -52,7 +54,7 @@ async function run({
   for (const [url, font] of Object.entries(fonts)) {
     const source = path.join(root, 'src', url)
     await fs.mkdir(path.dirname(source), { recursive: true })
-    await fs.writeFile(source, typeof font === 'string' ? await fs.readFile(fontFile(font)) : font)
+    await fs.writeFile(source, typeof font === 'string' ? await readFont(font) : font)
     sources.set(url, [source])
   }
   const warnings: string[] = []
@@ -403,14 +405,14 @@ describe('subset, attributing text to faces', () => {
 
   // The scan and `include` add é to an e and an acute.
   test('keeps decomposed text in fonts with the composed letter or its parts, without a warning', async () => {
-    const original = await fs.readFile(fontFile(latin))
+    const original = await readFont(latin)
     const drawn = async (chars: string) => {
       const { kept, warnings, infos } = await run({
         fonts: { 'a.woff2': await subsetFont(original, `abc${chars}`) },
         faces: [face('a.woff2')],
         texts: [[{}, 'e\u0301é']],
         extra: {
-          texts: [{ chars: new Set([...'e\u0301é'].map((char) => char.codePointAt(0)!)) }],
+          texts: [{ chars: codePoints('e\u0301é') }],
           faces: [face('a.woff2')],
           features: [],
         },
@@ -538,7 +540,7 @@ describe('subset, narrowing the axes', () => {
   })
 
   test('with opsz at its default without optical sizing', async () => {
-    const font = await openFont(await fs.readFile(fontFile(serifOpsz)))
+    const font = await openFont(await readFont(serifOpsz))
     const initial = font.getAxisInfos().opsz.default
     const axes = await axesFor([
       { opticalSizing: 'none', size: '50px' },
@@ -608,7 +610,7 @@ describe('subset, writing the files', () => {
     const cps = ranges.flatMap(([from, to]) =>
       Array.from({ length: to - from + 1 }, (_, i) => from + i),
     )
-    const font = await openFont(await fs.readFile(fontFile(cyrillic)))
+    const font = await openFont(await readFont(cyrillic))
     expect(cps).toEqual([...font.collectUnicodes()].sort((a, b) => a - b))
     // Merged: no range touches the next.
     expect(ranges.every(([from], i) => !i || from > ranges[i - 1][1] + 1)).toBe(true)
@@ -617,7 +619,7 @@ describe('subset, writing the files', () => {
   })
 
   test('drops a font without characters', async () => {
-    const empty = await subsetFont(await fs.readFile(fontFile(latin)), '', { notdefOutline: true })
+    const empty = await subsetFont(await readFont(latin), '', { notdefOutline: true })
     expect(charsOf(await openFont(empty))).toBe('')
     const { kept } = await run({
       fonts: { 'a.woff2': latin, 'empty.woff2': empty },
@@ -685,7 +687,7 @@ describe('subset, reporting the characters no font has', () => {
         faces,
         texts: [[{}, text]],
         extra: {
-          texts: [{ chars: new Set([...text].map((char) => char.codePointAt(0)!)) }],
+          texts: [{ chars: codePoints(text) }],
           faces,
           features: [],
         },
@@ -703,7 +705,7 @@ describe('subset, reporting the characters no font has', () => {
   })
 
   test('counts those of the fonts the build does not emit', async () => {
-    const outDir = await folder({ 'fonts/public.woff2': await fs.readFile(fontFile(cyrillic)) })
+    const outDir = await folder({ 'fonts/public.woff2': await readFont(cyrillic) })
     const { results, warnings } = await run({
       fonts: {},
       outDir,
@@ -787,5 +789,58 @@ describe('subset, keeping the characters of include', () => {
       'a.woff2': { wght: [400, 700] },
       'b.woff2': { wght: [200, 900], opsz: [8, 60] },
     })
+  })
+  // A face whose file lacks the text drawn under its unicode-range is dropped, unless it has
+  // characters of `include` or `text`.
+  test.for([
+    // The subset of a dropped face keeps its first character, see writeSubset.
+    { text: '', drop: true, chars: '\0' },
+    { text: 'Ā', drop: false, chars: 'Ā' },
+  ])(
+    'drops a face that draws no character unless `text` has some of its own ($text)',
+    async ({ text, drop, chars }) => {
+      const faces = [
+        face('fill.woff2'),
+        // Latin-ext has neither letter drawn.
+        face('ext.woff2', { unicodeRange: 'U+41-7A, U+100-17F' }),
+      ]
+      const { results, axes } = await run({
+        fonts: { 'fill.woff2': latin, 'ext.woff2': 'inter-latin-ext-wght-normal' },
+        faces,
+        texts: [[{}, 'Hi']],
+        extra: { texts: [{ chars: codePoints(text) }], faces, features: [] },
+      })
+      const ext = results.find((result) => path.basename(result.subset) === 'ext.woff2')!
+      expect(ext.drop).toBe(drop)
+      expect(charsOf(await openFont(await fs.readFile(ext.subset)))).toBe(chars)
+      expect(axes['ext.woff2']).toEqual({ wght: [100, 900] })
+    },
+  )
+
+  // Faces by their descriptors. Those of the entry's weights keep its characters, as do the ones
+  // browsers draw its other weights with, in each style and width: it says neither.
+  test.for([
+    { weight: [700, 700], faces: '400, 700', kept: '700' },
+    { weight: [500, 500], faces: '400, 700', kept: '400' },
+    { weight: [600, 600], faces: '400, 700', kept: '700' },
+    { weight: [400, 700], faces: '400, 900', kept: '400, 900' },
+    { weight: [400, 700], faces: '300, 500, 600, 800, 900', kept: '500, 600, 800' },
+    { weight: [700, 700], faces: '400, 700, 400 italic', kept: '400 italic, 700' },
+    { weight: [700, 700], faces: '400, 700, 400 normal 75%', kept: '400 normal 75%, 700' },
+  ] as const)('keeps the characters at $weight of $faces in $kept', async (entry) => {
+    const faces = entry.faces.split(', ').map((name) => {
+      const [weight, style, stretch] = name.split(' ')
+      return face(`${name}.woff2`, { weight, ...(style && { style }), ...(stretch && { stretch }) })
+    })
+    const { results } = await run({
+      fonts: Object.fromEntries(faces.map(({ url }) => [url, latin])),
+      extra: {
+        texts: [{ chars: codePoints('Ab'), families: ['f'], weight: entry.weight }],
+        faces,
+        features: [],
+      },
+    })
+    const kept = results.map((result) => path.basename(result.subset, '.woff2'))
+    expect(kept.sort().join(', ')).toBe(entry.kept)
   })
 })
