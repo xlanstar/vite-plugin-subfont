@@ -216,14 +216,15 @@ function collectText(): [string, string][] {
     string
       .replace(/\\([\da-f]{1,6})\s?/gi, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
       .replace(/\\(.)/g, '$1')
-  // Counter styles: a bullet, or the digits or letters of any number.
+  // The bullets counters draw with the font. The disclosure triangles are shapes.
   const bullets: Record<string, string> = {
     disc: '•',
     circle: '◦',
-    square: '▪',
-    'disclosure-open': '▾',
-    'disclosure-closed': '▸',
+    square: '■',
+    'disclosure-open': '',
+    'disclosure-closed': '',
   }
+  // Counter styles: a bullet, or the digits or letters of any number.
   const counter = (type: string) => {
     if (type === 'none') return ''
     if (type in bullets) return bullets[type]
@@ -264,11 +265,10 @@ function collectText(): [string, string][] {
         return token.endsWith('-quote') ? quotes(quotesValue, el) : ''
       })
       .join('')
-  // List markers without `content`: a counter style, or a "string".
+  // List markers without `content`: a counter style, or a "string". The bullets are shapes here.
   const marker = (type: string, el: Element) => {
     if (type.startsWith('"')) return content(type, el)
-    const suffix = type in bullets ? ' ' : '. '
-    return type === 'none' ? '' : counter(type) + suffix
+    return type === 'none' || type in bullets ? '' : `${counter(type)}. `
   }
   // The fields that show their value in another way, or not at all.
   const undrawnValues = ['checkbox', 'radio', 'range', 'color', 'file', 'image']

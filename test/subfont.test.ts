@@ -81,7 +81,7 @@ describe('subfont', () => {
     expect(report).toContain('vite-plugin-subfont:')
     expect(report).toMatch(/inter-latin-wght-normal\.woff2 .* → .*\(24 chars, wght 400–700\)/)
     expect(report).toMatch(
-      /source-serif-4-latin-opsz-normal\.woff2 .* → .*\(30 chars, wght 400–600, opsz 24–56\)/,
+      /source-serif-4-latin-opsz-normal\.woff2 .* → .*\(29 chars, wght 400–600, opsz 24–56\)/,
     )
   })
 
@@ -115,7 +115,7 @@ describe('subfont', () => {
       [...face.collectUnicodes()].map((cp) => String.fromCodePoint(cp)).sort()
     const { face: serifFace } = await open(subset.get(serif)!)
     expect(sorted(serifFace)).toEqual(
-      chars('Hello', 'World', 'Quiz', 'One', 'Two', 'Dot', /* markers: */ '0123456789. •'),
+      chars('Hello', 'World', 'Quiz', 'One', 'Two', 'Dot', /* markers: */ '0123456789. '),
     )
     const { face: interFace } = await open(subset.get(inter)!)
     expect(sorted(interFace)).toEqual(

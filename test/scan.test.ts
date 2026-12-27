@@ -229,6 +229,11 @@ describe('scan', () => {
       '"§" counter(a) ")"': '§)0123456789',
       'counters(a, "-")': '-0123456789',
       'counters(a, "/", upper-roman)': '/ivxlcdmIVXLCDM',
+      // Drawn with the font, unlike the same list markers, but for the disclosure triangles.
+      'counter(a, disc)': '•',
+      'counters(a, "/", circle)': '/◦',
+      'counter(a, square)': '■',
+      'counter(a, disclosure-open)': '',
       // Inside a string, it is text.
       '"counter(a)"': 'counter(a)',
     }
@@ -260,7 +265,12 @@ describe('scan', () => {
 
   test('keeps the characters of list markers', async () => {
     const markers = {
-      disc: '•',
+      // Drawn as shapes, not with the font.
+      disc: '',
+      circle: '',
+      square: '',
+      'disclosure-open': '',
+      'disclosure-closed': '',
       decimal: '0123456789.',
       none: '',
       '"–"': '–',
