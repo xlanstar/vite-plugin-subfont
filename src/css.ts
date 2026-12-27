@@ -148,14 +148,22 @@ function weightNumber(weight: FontWeight) {
 
 const hex = (n: number) => n.toString(16).toUpperCase()
 
-/** The features a stylesheet's `font-variant*`, `font-feature-settings` and `font` values turn on. */
+/**
+ * The features a stylesheet's `font-variant*`, `font-feature-settings` and `font` values turn on,
+ * and those any custom property would, as these may be set through `var()`.
+ */
 function cssFeatures(css: string) {
   const values = (property: string) =>
     [...css.matchAll(new RegExp(`(?:^|[{;\\s])${property}\\s*:\\s*([^;{}]+)`, 'gi'))].map(
       ([, value]) => value.replace(/!\s*important/gi, ' '),
     )
+  const custom = values('--[^\\s:;{}]+')
   return featureTags(
-    [...values('font-variant(?:-[a-z]+)*'), ...values('font')].join(' ').toLowerCase(),
-    values('font-feature-settings').join(', '),
+    [...values('font-variant(?:-[a-z]+)*'), ...values('font'), ...custom]
+      .join(' ')
+      // The fallbacks of var() are values too.
+      .replace(/[(),]/g, ' ')
+      .toLowerCase(),
+    [...values('font-feature-settings'), ...custom].join(', '),
   )
 }

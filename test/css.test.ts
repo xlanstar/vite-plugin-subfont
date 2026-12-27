@@ -152,7 +152,16 @@ describe('parseCSS', () => {
     ['font-variant-numeric:slashed-zero ! important', ['zero']],
     ['font-feature-settings:"ss01"!important', ['ss01']],
     ['FONT-VARIANT:Small-Caps', ['smcp']],
-    ['--font-variant:small-caps', []],
+    // Any custom property may be the value of one of these, like Tailwind's.
+    ['--font-variant:small-caps', ['smcp']],
+    [
+      '--tw-numeric-spacing:tabular-nums;font-variant-numeric:var(--tw-ordinal,) var(--tw-numeric-spacing,)',
+      ['tnum'],
+    ],
+    ['--Größe_1:"ss01","liga" 0;font-feature-settings:var(--Größe_1)', ['ss01']],
+    ['font-variant-numeric:var(--x, slashed-zero)', ['zero']],
+    ['font-variant-numeric:var(--x,tabular-nums)', ['tnum']],
+    ['--color:red;font-variant:none', []],
   ] as const)('reads the features of `%s`', async ([declaration, expected]) => {
     const { features } = await parse({ 'a.css': `a{color:red;${declaration}}` })
     expect(features).toEqual(expected)
