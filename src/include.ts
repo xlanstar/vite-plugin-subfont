@@ -68,15 +68,9 @@ export async function readIncludes(
   const unmatched: string[] = []
   const matches: Set<string>[] = []
   for (const entry of entries) {
-    const patterns = [entry.files ?? []].flat()
-    const negated = patterns.filter((pattern) => pattern.startsWith('!'))
-    const files = new Set<string>()
-    for (const pattern of patterns.filter((pattern) => !pattern.startsWith('!'))) {
-      const matched = await glob([pattern, ...negated], { cwd: root, absolute: true, dot: true })
-      if (!matched.length) unmatched.push(pattern)
-      for (const file of matched) files.add(file)
-    }
-    matches.push(files)
+    const matched = await matchFiles(root, entry)
+    matches.push(matched.files)
+    unmatched.push(...matched.unmatched)
   }
   if (unmatched.length) {
     const patterns = unmatched.map((pattern) => `"${pattern}"`).join(', ')
@@ -111,6 +105,20 @@ export async function readIncludes(
     })
   }
   return { texts, files: read.size, chars: all.size }
+}
+
+/** The files an entry's globs match, and the globs that match none. */
+async function matchFiles(root: string, entry: IncludeEntry) {
+  const patterns = [entry.files ?? []].flat()
+  const negated = patterns.filter((pattern) => pattern.startsWith('!'))
+  const files = new Set<string>()
+  const unmatched: string[] = []
+  for (const pattern of patterns.filter((pattern) => !pattern.startsWith('!'))) {
+    const matched = await glob([pattern, ...negated], { cwd: root, absolute: true, dot: true })
+    if (!matched.length) unmatched.push(pattern)
+    for (const file of matched) files.add(file)
+  }
+  return { files, unmatched }
 }
 
 function addChars(chars: Set<number>, content: string) {

@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { InlineConfig, Plugin, ResolvedConfig } from 'vite'
+import type { Environment, InlineConfig, Plugin, ResolvedConfig } from 'vite'
 import { parseCSS } from './css.js'
 import { type IncludedText, type IncludeEntry, includeEntries, readIncludes } from './include.js'
 import { type Face, type PageGroup, scan } from './scan.js'
@@ -244,13 +244,7 @@ function warnUnbuilt(faces: Face[], emitted: Set<string>, warn: (message: string
  * resolved its url()s, and before vite:css-post takes it.
  */
 function rewriteFaces(swaps: [source: string, Swap][]): Plugin {
-  interface Entry extends Swap {
-    source: string
-    /** The subset in base64, as its data URL ends. */
-    marker: string
-    buffer: Buffer
-  }
-  let entries: Entry[] = []
+  let entries: InlinedSwap[] = []
   /** Per environment, the reference of each font emitted. */
   const references = new WeakMap<object, Map<string, string>>()
   return {
@@ -269,8 +263,6 @@ function rewriteFaces(swaps: [source: string, Swap][]): Plugin {
       const found = entries.filter((entry) => code.includes(entry.marker))
       if (!found.length) return
       const { environment } = this
-      // Fonts are only emitted for the client.
-      const emit = environment.config.consumer === 'client'
       const refs = references.get(environment) ?? new Map<string, string>()
       references.set(environment, refs)
       /** A url() Vite replaces with the emitted file's URL. */
@@ -293,18 +285,7 @@ function rewriteFaces(swaps: [source: string, Swap][]): Plugin {
         const first = /url\(\s*(["']?)([^"')]+)\1\s*\)/.exec(rule)
         const entry = first && found.find((entry) => first[2].endsWith(entry.marker))
         if (!entry) continue
-        let replacement = entry.drop ? '' : rule
-        if (entry.fallback && emit) {
-          // Fonts no rule uses aren't emitted.
-          const unicodeRange = fallbackRange(rule, entry.fallback)
-          const full = unicodeRange
-            ? swapURL(withRange(rule, unicodeRange), first[0], await url(entry.source))
-            : ''
-          if (!entry.drop && !inlined(environment.config.build.assetsInlineLimit, entry)) {
-            replacement = swapURL(rule, first[0], await url(entry.subset, entry.buffer))
-          }
-          replacement = full + replacement
-        }
+        const replacement = await rewriteFace(rule, first[0], entry, environment, url)
         css += code.slice(last, index) + replacement
         last = index + rule.length
       }
@@ -313,6 +294,38 @@ function rewriteFaces(swaps: [source: string, Swap][]): Plugin {
       return { code: css, map: { mappings: '' } }
     },
   }
+}
+
+/** A font whose subset the alias inlines in the CSS. */
+interface InlinedSwap extends Swap {
+  source: string
+  /** The subset in base64, as its data URL ends. */
+  marker: string
+  buffer: Buffer
+}
+
+/**
+ * What replaces a rule whose first url() is `inlinedURL`, a subset: with a fallback, the
+ * original's rule then the subset's, in the order their fonts are emitted by `url`.
+ */
+async function rewriteFace(
+  rule: string,
+  inlinedURL: string,
+  swap: InlinedSwap,
+  { config }: Environment,
+  url: (file: string, source?: Buffer) => Promise<string>,
+) {
+  const { drop, fallback, source, subset, buffer } = swap
+  // Fonts are only emitted for the client.
+  if (!fallback || config.consumer !== 'client') return drop ? '' : rule
+  const unicodeRange = fallbackRange(rule, fallback)
+  // Not emitted when no rule uses it.
+  const original = unicodeRange
+    ? swapURL(withRange(rule, unicodeRange), inlinedURL, await url(source))
+    : ''
+  if (drop) return original
+  if (inlined(config.build.assetsInlineLimit, swap)) return original + rule
+  return original + swapURL(rule, inlinedURL, await url(subset, buffer))
 }
 
 /** Replaces a url() in a rule; `$` in references isn't a replacement pattern. */
