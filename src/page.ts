@@ -358,7 +358,7 @@ export function collectText(
   /** Markers without `content`: a counter style, or a "string". The bullets are shapes here. */
   function marker(type: string, el: Element) {
     if (type.startsWith('"')) return content(type, el)
-    if (type in bullets) return ''
+    if (Object.hasOwn(bullets, type)) return ''
     const { symbols, prefix, suffix } = counter(type, el)
     return prefix + symbols + suffix
   }
@@ -374,8 +374,10 @@ export function collectText(
   function builtInCounter(type: string): Counter {
     if (type === 'none') return { symbols: '', prefix: '', suffix: '' }
     const inline = /^symbols\((\w*)(.*)\)$/.exec(type)
-    let [symbols, suffix] = predefined[type] ?? ['0123456789', '. ']
-    if (type in bullets) [symbols, suffix] = [bullets[type], ' ']
+    let [symbols, suffix] = Object.hasOwn(predefined, type)
+      ? predefined[type]
+      : ['0123456789', '. ']
+    if (Object.hasOwn(bullets, type)) [symbols, suffix] = [bullets[type], ' ']
     if (inline) {
       suffix = ' '
       symbols = symbolsOf(inline[2]) + (inline[1] === 'fixed' ? symbols : '')

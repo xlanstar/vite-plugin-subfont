@@ -357,6 +357,8 @@ describe.concurrent('scan', () => {
       'counter(a, square)': '■',
       'counter(a, disclosure-open)': '',
       'counter(a, none)': '',
+      // Not a style, but a property every object has.
+      'counter(a, constructor)': '0123456789',
       // Inside a string, it is text.
       '"counter(a)"': 'counter(a)',
     }
