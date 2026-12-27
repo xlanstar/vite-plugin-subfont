@@ -189,6 +189,30 @@ describe('scan', () => {
     ).toEqual(['iİ', 'Iı', 'άΑ', 'iI'].map(sortedChars))
   })
 
+  test('adds the composed letters decomposed text may be drawn with', async () => {
+    expect(
+      await drawnEach([
+        { body: 'e\u0301' },
+        { body: 'e\u0301', css: 'body{text-transform:uppercase}' },
+        // One mark at a time, in their canonical order.
+        { body: 'o\u0302\u0323' },
+        { body: '\u1112\u1161\u11ab' },
+        { body: 'か\u3099' },
+        // Not a letter with this mark, nor characters fonts draw as they are.
+        { body: 'q\u0303\u2126\uf900' },
+      ]),
+    ).toEqual(
+      [
+        'e\u0301é',
+        'e\u0301éEÉ',
+        'o\u0302\u0323ọộ',
+        '\u1112\u1161\u11ab한',
+        'か\u3099が',
+        'q\u0303\u2126\uf900',
+      ].map(sortedChars),
+    )
+  })
+
   test('reads the content of ::before and ::after', async () => {
     const css =
       'a::before{content:"x\\201C\\"" attr(data-label)}a::after{content:"→"}b::before{content:none}'

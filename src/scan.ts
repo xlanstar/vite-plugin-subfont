@@ -187,12 +187,25 @@ function collectText(): [string, string][] {
   }
   const upperCase = (text: string, el: Element) => text.toLocaleUpperCase(locale(el))
   const lowerCase = (text: string, el: Element) => text.toLocaleLowerCase(locale(el))
+  // The letters browsers may draw decomposed text with, like `composed` in include.ts.
+  const composed = (text: string) => {
+    let letters = ''
+    for (const [jamo] of text.matchAll(/[\u1100-\u11ff]+/g)) letters += jamo.normalize('NFC')
+    for (const [marked] of text.matchAll(/.\p{M}+/gsu)) {
+      const parts = [...marked.normalize('NFD')]
+      for (let count = 2; count <= parts.length; count++) {
+        letters += parts.slice(0, count).join('').normalize('NFC')
+      }
+    }
+    return letters
+  }
   const add = (style: CSSStyleDeclaration, text: string, el: Element) => {
     const transform = style.textTransform
     if (transform === 'uppercase' || transform === 'capitalize') text += upperCase(text, el)
     if (transform === 'lowercase') text += lowerCase(text, el)
     // Drawn as smaller capitals when the font has no small ones.
     if (/caps|unicase/.test(style.fontVariantCaps)) text += upperCase(text, el)
+    text += composed(text)
     const key = JSON.stringify([
       style.fontFamily,
       style.fontWeight,

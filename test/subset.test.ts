@@ -390,6 +390,26 @@ describe('subset, attributing text to faces', () => {
     })
   })
 
+  // The scan and `include` add é to an e and an acute.
+  test('keeps decomposed text in fonts with the composed letter or its parts, without a warning', async () => {
+    const original = await fs.readFile(fontFile(latin))
+    const drawn = async (chars: string) => {
+      const { kept, warnings, infos } = await run({
+        fonts: { 'a.woff2': await subsetFont(original, `abc${chars}`) },
+        faces: [face('a.woff2')],
+        texts: [[{}, 'e\u0301é']],
+        extra: {
+          texts: [{ chars: new Set([...'e\u0301é'].map((char) => char.codePointAt(0)!)) }],
+          faces: [face('a.woff2')],
+          features: [],
+        },
+      })
+      return { kept: kept['a.woff2'], messages: [...warnings, ...infos] }
+    }
+    expect(await drawn('e\u0301')).toEqual({ kept: 'e\u0301', messages: [] })
+    expect(await drawn('e\u0301é')).toEqual({ kept: 'eé\u0301', messages: [] })
+  })
+
   test('leaves alone the fonts that are not used', async () => {
     const { results } = await run({
       fonts: { 'a.woff2': latin, 'b.woff2': cyrillic },

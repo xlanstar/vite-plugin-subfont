@@ -122,8 +122,26 @@ function addChars(chars: Set<number>, content: string) {
       return cp <= 0x10ffff ? String.fromCodePoint(cp) : escape
     },
   )
-  for (const char of content + unescaped) {
+  for (const char of content + unescaped + composed(unescaped)) {
     const cp = char.codePointAt(0)!
     if (cp < 0xd800 || cp > 0xdfff) chars.add(cp)
   }
+}
+
+/**
+ * The letters browsers may draw decomposed text with: a font's composed letter, if it has it,
+ * rather than its base and marks, or its jamo. Marks join one at a time, each into a letter the
+ * font must have too, like ọ for ộ. Not for the other characters NFC changes, like the ohm sign:
+ * browsers draw them as they are.
+ */
+function composed(text: string) {
+  let letters = ''
+  for (const [jamo] of text.matchAll(/[\u1100-\u11ff]+/g)) letters += jamo.normalize('NFC')
+  for (const [marked] of text.matchAll(/.\p{M}+/gsu)) {
+    const parts = [...marked.normalize('NFD')]
+    for (let count = 2; count <= parts.length; count++) {
+      letters += parts.slice(0, count).join('').normalize('NFC')
+    }
+  }
+  return letters
 }

@@ -84,6 +84,19 @@ describe('readIncludes', () => {
     expect(charsOf[0]).not.toMatch(/\p{Surrogate}/u)
   })
 
+  test('adds the composed letters decomposed text may be drawn with', async () => {
+    const { charsOf } = await read({ 'a.js': String.raw`e\u0301` }, [
+      { files: '*.js' },
+      { text: 'o\u0302\u0323' },
+      { text: '\u1112\u1161\u11ab' },
+      { text: 'q\u0303\u2126\uf900' },
+    ])
+    expect(charsOf[0]).toContain('é')
+    expect(charsOf.slice(1)).toEqual(
+      ['o\u0302\u0323ọộ', '\u1112\u1161\u11ab한', 'q\u0303\u2126\uf900'].map(sortedChars),
+    )
+  })
+
   test('skips the files that are not UTF-8, with a warning', async () => {
     const { root, charsOf, warnings, files } = await read(
       { 'a.bin': Buffer.from([0xff, 0xfe, 0x41]), 'b.txt': '\ufeffb' },
