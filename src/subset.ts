@@ -543,6 +543,14 @@ function reportUndrawn(
   }
   const drawn = (cp: number, candidates: KnownFace[]) =>
     cp < 0x20 || unrendered.test(String.fromCodePoint(cp)) || candidates.some((f) => mayDraw(f, cp))
+  // The letters decomposed text may be drawn with are among its characters: they aren't missing
+  // when it is drawn with its parts. A mark only drawn in such a letter is still reported, as
+  // nothing tells whether the text has it after others too.
+  const drawnInParts = (cp: number, chars: { has(cp: number): boolean }, candidates: KnownFace[]) =>
+    splits(cp).some(
+      (parts) =>
+        parts.length > 1 && parts.every((part) => chars.has(part) && drawn(part, candidates)),
+    )
   const byFamily = new Map<string, Set<number>>()
   for (const { faces, picks } of groups) {
     for (const [key, chars] of picks) {
@@ -552,7 +560,7 @@ function reportUndrawn(
       const candidates = faces.filter((face) => families.includes(face.family))
       if (!candidates.length) continue
       for (const [cp, url] of chars) {
-        if (url || drawn(cp, candidates)) continue
+        if (url || drawn(cp, candidates) || drawnInParts(cp, chars, candidates)) continue
         byFamily.set(family, (byFamily.get(family) ?? new Set()).add(cp))
       }
     }
@@ -561,7 +569,9 @@ function reportUndrawn(
   const extraMissing = new Set(
     extra.texts.flatMap(({ chars, families }) => {
       const candidates = entryFaces(extraFaces, families, undefined)
-      return [...chars].filter((cp) => !drawn(cp, candidates))
+      return [...chars].filter(
+        (cp) => !drawn(cp, candidates) && !drawnInParts(cp, chars, candidates),
+      )
     }),
   )
   const list = (cps: Iterable<number>) => {
@@ -615,15 +625,21 @@ const draws = (face: KnownFace, files: Map<string, FontFile>, cp: number) =>
 function glyphsFor(face: KnownFace, { unicodes }: Font, cp: number) {
   if (!covers(face, cp)) return []
   if (unicodes.has(cp)) return [cp]
-  const char = String.fromCodePoint(cp)
-  if (!/[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]/u.test(char)) return []
-  const parts = [...char.normalize('NFD')]
-  for (let count = parts.length; count > 0; count--) {
-    const base = parts.slice(0, count).join('').normalize('NFC')
-    const cps = [...base, ...parts.slice(count)].map((part) => part.codePointAt(0)!)
-    if (cps.every((part) => covers(face, part) && unicodes.has(part))) return cps
+  if (!/[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]/u.test(String.fromCodePoint(cp))) {
+    return []
   }
-  return []
+  const drawable = (part: number) => covers(face, part) && unicodes.has(part)
+  return splits(cp).find((parts) => parts.every(drawable)) ?? []
+}
+
+/** The ways to write a character as a base letter and marks, the most composed ones first. */
+function splits(cp: number) {
+  const parts = [...String.fromCodePoint(cp).normalize('NFD')]
+  return parts.map((_, i) => {
+    const count = parts.length - i
+    const base = parts.slice(0, count).join('').normalize('NFC')
+    return [...base, ...parts.slice(count)].map((part) => part.codePointAt(0)!)
+  })
 }
 
 /**

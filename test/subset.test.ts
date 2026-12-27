@@ -672,6 +672,36 @@ describe('subset, reporting the characters no font has', () => {
     expect(warnings).toEqual([expect.stringMatching(/system font:\n {2}F: Ж 中 文$/)])
   })
 
+  // The scan and `include` add the composed letters to decomposed text.
+  test('but the composed letters of decomposed text whose parts a font has', async () => {
+    const faces = [
+      face('a.woff2', { unicodeRange: 'U+61-7A, U+F5, U+300-301' }),
+      // Can't be read: it may have any character of its unicode-range.
+      face('https://fonts.test/a.woff2', { unicodeRange: 'U+304B, U+3099, U+1100-11FF' }),
+    ]
+    const missing = async (text: string) => {
+      const { warnings, infos } = await run({
+        fonts: { 'a.woff2': latin },
+        faces,
+        texts: [[{}, text]],
+        extra: {
+          texts: [{ chars: new Set([...text].map((char) => char.codePointAt(0)!)) }],
+          faces,
+          features: [],
+        },
+      })
+      return [...warnings, ...infos].map((message) => message.split(': ').at(-1))
+    }
+    expect(await missing('e\u0301é')).toEqual([])
+    // õ and an acute.
+    expect(await missing('õ\u0301ṍ')).toEqual([])
+    expect(await missing('か\u3099が\u1112\u1161\u11ab한')).toEqual([])
+    // Not from the parts: nothing tells the text has it decomposed.
+    expect(await missing('é')).toEqual(['é', 'é'])
+    // One of the parts is missing too.
+    expect(await missing('e\u0323ẹ')).toEqual(['\u0323 ẹ', '\u0323 ẹ'])
+  })
+
   test('counts those of the fonts the build does not emit', async () => {
     const outDir = await folder({ 'fonts/public.woff2': await fs.readFile(fontFile(cyrillic)) })
     const { results, warnings } = await run({
