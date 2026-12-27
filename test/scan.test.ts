@@ -28,14 +28,14 @@ const textIn = (groups: Scan, family: string) =>
 const drawn = async (body: string, css = '', click?: string) =>
   textIn(await scanFiles({ 'index.html': html(body, `body{font-family:F}${css}`) }, { click }), 'F')
 
-/** The same for several pages, in one scan. */
-async function drawnEach(cases: { body: string; css?: string }[]) {
+/** The same for several pages, in one scan; or those drawn in G, the font `var(--g)` names. */
+async function drawnEach(cases: { body: string; css?: string }[], family: 'F' | 'G' = 'F') {
   const pages = cases.map(({ body, css = '' }, i) => [
     `${i}.html`,
-    html(body, `body{font-family:F${i}}${css}`),
+    html(body, `:root{--g:G${i}}body{font-family:F${i}}${css}`),
   ])
   const result = await scanFiles(Object.fromEntries(pages))
-  return cases.map((_, i) => textIn(result, `F${i}`))
+  return cases.map((_, i) => textIn(result, `${family}${i}`))
 }
 
 describe('resolveFile', () => {
@@ -225,6 +225,90 @@ describe('scan', () => {
       'html{font-family:F}html::before{content:"a"}html::after{content:"b"}' +
       'body::before{content:"c"}body::after{content:"d"}'
     expect(await drawn('', css)).toBe('abcd')
+  })
+
+  // Each case as measured in Chromium, but for the last ones.
+  test('reads the first letter ::first-letter draws in another font', async () => {
+    const css = 'p::first-letter{font-family:var(--g)}'
+    const cases: [body: string, expected: string, css?: string][] = [
+      ['<p>Abc</p><p>def</p>', 'Ad'],
+      // With the punctuation around it, but for a dash after it.
+      ['<p>«\u202fA\u202f», b</p>', '«A»,'],
+      ['<p>—A-b</p>', '—A'],
+      ['<p>$5</p>', '$'],
+      ['<p>e\u0301a</p>', 'e\u0301é'],
+      // Only that of its text node.
+      ['<p>“<b>A</b></p>', '“'],
+      // Inside other elements, after the ones out of the line.
+      ['<p> <i hidden>x</i><i> </i><b><i>A</i>b</b></p>', 'A'],
+      ['<p><i>x</i><b>y</b>Ab</p>', 'A', 'i{float:left}b{position:absolute}'],
+      ['<p><b>Ab</b></p>', 'A', 'b{display:contents}'],
+      ['<div><h6>Ab</h6></div>', 'A', 'div{@}'],
+      ['<p>Ab</p>', '“', 'p::before{content:"“"}'],
+      ['<p><b>Ab</b></p>', '§', 'b::before{content:"§"}'],
+      ['<p>ab</p>', 'aA', 'p::first-letter{text-transform:uppercase}'],
+      // They don't apply to it.
+      ['<p>Ab</p>', '', 'p{display:flex}'],
+      ['<span>Ab</span>', '', 'span{@}'],
+    ]
+    expect(
+      await drawnEach(
+        cases.map(([body, , more = '']) => ({
+          body,
+          css: css + more.replace(/(\w+)\{@\}/, '$1::first-letter{font-family:var(--g)}'),
+        })),
+        'G',
+      ),
+    ).toEqual(cases.map(([, expected]) => sortedChars(expected)))
+  })
+
+  test('reads the text ::first-line may draw in another font', async () => {
+    const css = 'p::first-line{font-family:var(--g)}'
+    const cases: [body: string, expected: string, css?: string][] = [
+      // It isn't known where the line ends.
+      ['<p>a <b>b<i>c</i></b><br>d</p>', 'abcd'],
+      // Inherited by the first line of a block inside.
+      ['<div><h6>a</h6><h6>b</h6></div>', 'a', 'div{@}'],
+      ['<p><b>a</b></p>', '<>a', 'p::before{content:"<"}b::after{content:">"}'],
+      // In a font of their own, or in a block of theirs.
+      ['<p>a<b>b</b><i>c</i></p>', 'a', 'b{font-family:B}i{display:inline-block}'],
+      // They don't apply to it.
+      ['<p>a</p>', '', 'p{display:flex}'],
+      ['<span>a</span>', '', 'span{@}'],
+    ]
+    expect(
+      await drawnEach(
+        cases.map(([body, , more = '']) => ({
+          body,
+          css: css + more.replace(/(\w+)\{@\}/, '$1::first-line{font-family:var(--g)}'),
+        })),
+        'G',
+      ),
+    ).toEqual(cases.map(([, expected]) => sortedChars(expected)))
+  })
+
+  test('records ::first-letter and ::first-line with their other font properties', async () => {
+    const [{ texts }] = await scanFiles({
+      'index.html': html(
+        '<p>Ab<small>c</small></p><h1>D</h1><h2>e</h2>',
+        'body{font:16px F}h1,h2{font:inherit}small{font-size:8px}p::first-letter{font-size:300%}' +
+          'p::first-line{font-weight:700;font-size:20px}h1::first-letter{color:red}' +
+          // The same font, but another case.
+          'h2::first-letter{text-transform:uppercase}',
+      ),
+    })
+    const drawnAt = [...texts].flatMap(([key, chars]) => {
+      const [family, weight, , size] = JSON.parse(key) as FontProps
+      return family === 'F' ? [[`${weight} ${size}`, sortedChars([...chars].join(''))]] : []
+    })
+    expect(Object.fromEntries(drawnAt)).toEqual({
+      '400 16px': 'ADEbe',
+      '400 8px': 'c',
+      '700 20px': 'Ab',
+      // As large in the line as in the block.
+      '700 10px': 'c',
+      '700 60px': 'A',
+    })
   })
 
   test('leaves out the images of `content`, and the alternative text', async () => {

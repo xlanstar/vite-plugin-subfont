@@ -207,24 +207,28 @@ function collectText(): [string, string][] {
     }
     return letters
   }
-  const add = (style: CSSStyleDeclaration, text: string, el: Element) => {
+  // Those of FontProps, and the others that change the characters drawn.
+  const fontProps = [
+    'fontFamily',
+    'fontWeight',
+    'fontStyle',
+    'fontSize',
+    'fontStretch',
+    'fontOpticalSizing',
+    'fontVariationSettings',
+    'fontVariant',
+    'fontFeatureSettings',
+  ] as const
+  const drawnProps = [...fontProps, 'textTransform', 'fontVariantCaps'] as const
+  type DrawnStyle = Record<(typeof drawnProps)[number], string>
+  const add = (style: DrawnStyle, text: string, el: Element) => {
     const transform = style.textTransform
     if (transform === 'uppercase' || transform === 'capitalize') text += upperCase(text, el)
     if (transform === 'lowercase') text += lowerCase(text, el)
     // Drawn as smaller capitals when the font has no small ones.
     if (/caps|unicase/.test(style.fontVariantCaps)) text += upperCase(text, el)
     text += composed(text)
-    const key = JSON.stringify([
-      style.fontFamily,
-      style.fontWeight,
-      style.fontStyle,
-      style.fontSize,
-      style.fontStretch,
-      style.fontOpticalSizing,
-      style.fontVariationSettings,
-      style.fontVariant,
-      style.fontFeatureSettings,
-    ])
+    const key = JSON.stringify(fontProps.map((prop) => style[prop]))
     const chars = texts.get(key) ?? texts.set(key, new Set()).get(key)!
     for (const char of text) chars.add(char)
   }
@@ -304,27 +308,96 @@ function collectText(): [string, string][] {
     return el.value
   }
 
+  // The blocks ::first-letter and ::first-line apply to. Without a rule for them, they have the
+  // style of the block, or of the element the first letter is in.
+  const blockDisplay = /^(block|flow-root|list-item|inline-block|table-cell|table-caption)$/
+  const inlineDisplay = /^(inline|contents|ruby|ruby-text)$/
+  const drawnAlike = (a: DrawnStyle, b: DrawnStyle) =>
+    drawnProps.every((prop) => a[prop] === b[prop])
+  // The style of the first line an element may be in, and that of its block, when they differ.
+  const firstLines = new Map<Element, [line: DrawnStyle, block: DrawnStyle] | undefined>()
+  const firstLine = (el: Element): [line: DrawnStyle, block: DrawnStyle] | undefined => {
+    if (firstLines.has(el)) return firstLines.get(el)
+    const style = getComputedStyle(el)
+    let styles: [DrawnStyle, DrawnStyle] | undefined
+    if (inlineDisplay.test(style.display)) {
+      styles = el.parentElement ? firstLine(el.parentElement) : undefined
+    } else if (blockDisplay.test(style.display)) {
+      const line = getComputedStyle(el, '::first-line')
+      if (!drawnAlike(line, style)) styles = [line, style]
+    }
+    firstLines.set(el, styles)
+    return styles
+  }
+  // Adds text that may be in the first line of its block, whose elements inherit its style: the
+  // properties they have like the block are taken as inherited, and other sizes as relative ones.
+  const addInLine = (style: DrawnStyle, text: string, el: Element) => {
+    add(style, text, el)
+    const [line, block] = firstLine(el) ?? []
+    if (!text || !line || !block) return
+    const inLine = Object.fromEntries(
+      drawnProps.map((prop) => [prop, style[prop] === block[prop] ? line[prop] : style[prop]]),
+    ) as DrawnStyle
+    const [size, lineSize, blockSize] = [style, line, block].map((s) => parseFloat(s.fontSize))
+    if (size !== blockSize) inLine.fontSize = `${(size * lineSize) / blockSize}px`
+    add(inLine, text, el)
+  }
+  // The text of ::before or ::after, and its style.
+  const generated = (el: Element, pseudo: '::before' | '::after') => {
+    const style = getComputedStyle(el, pseudo)
+    return [style, content(style.content, el, style.quotes)] as const
+  }
+  // The first letter of an element with the punctuation around it in its text node, or the whole
+  // ::before or ::after it is in.
+  const firstLetter = (el: Element): string => {
+    if (!visible(el)) return ''
+    const [, before] = generated(el, '::before')
+    if (before.trim()) return before
+    for (const node of el.childNodes) {
+      if (node instanceof Element) {
+        const { float, position } = getComputedStyle(node)
+        // Out of the line.
+        if (float !== 'none' || position === 'absolute' || position === 'fixed') continue
+        const letter = firstLetter(node)
+        if (letter) return letter
+      } else if (node instanceof Text && node.data.trim()) {
+        const [start] = /^[\s\p{P}]*/u.exec(node.data)!
+        const rest = node.data.slice(start.length)
+        const [letter] = new Intl.Segmenter().segment(rest)
+        const end = /^(?:[\u2000-\u200a\u202f]*[\p{Pe}\p{Pi}\p{Pf}\p{Po}])*/u.exec(
+          rest.slice(letter?.segment.length),
+        )!
+        return start.trim() + (letter?.segment ?? '') + end[0]
+      }
+    }
+    return generated(el, '::after')[1]
+  }
+
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const el = node.parentElement
     if (!el || !visible(el)) continue
     const style = getComputedStyle(el)
     const text = (node as Text).data
-    add(style, text, el)
+    addInLine(style, text, el)
     // Broken with a hyphen, or a hyphen-minus when the font has none.
     const hyphenated = style.hyphens === 'auto' || text.includes('\u00ad')
-    if (hyphenated && style.hyphens !== 'none') add(style, '\u2010-', el)
+    if (hyphenated && style.hyphens !== 'none') addInLine(style, '\u2010-', el)
   }
   for (const el of document.querySelectorAll('html, body, body *')) {
     if (!visible(el)) continue
-    const { display, textOverflow, webkitLineClamp } = getComputedStyle(el)
+    const elStyle = getComputedStyle(el)
+    const { display, textOverflow, webkitLineClamp } = elStyle
     // Cut with an ellipsis, or periods when the font has none.
     if (display !== 'contents' && (textOverflow === 'ellipsis' || webkitLineClamp !== 'none')) {
-      add(getComputedStyle(el), '….', el)
+      addInLine(elStyle, '….', el)
     }
-    for (const pseudo of ['::before', '::after']) {
-      const style = getComputedStyle(el, pseudo)
-      add(style, content(style.content, el, style.quotes), el)
+    for (const pseudo of ['::before', '::after'] as const) {
+      addInLine(...generated(el, pseudo), el)
+    }
+    if (blockDisplay.test(display)) {
+      const style = getComputedStyle(el, '::first-letter')
+      if (!drawnAlike(style, elStyle)) add(style, firstLetter(el), el)
     }
     if (display.includes('list-item')) {
       const style = getComputedStyle(el, '::marker')
@@ -335,13 +408,12 @@ function collectText(): [string, string][] {
       )
     }
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-      const style = getComputedStyle(el)
-      add(style, fieldText(el, style), el)
+      add(elStyle, fieldText(el, elStyle), el)
       add(getComputedStyle(el, '::placeholder'), el.placeholder, el)
     }
     // A closed select draws the option chosen in its own font, though options aren't visible.
     if (el instanceof HTMLSelectElement) {
-      for (const option of el.options) add(getComputedStyle(el), option.label, el)
+      for (const option of el.options) add(elStyle, option.label, el)
     }
   }
   const probe = document.body.appendChild(document.createElement('span'))
