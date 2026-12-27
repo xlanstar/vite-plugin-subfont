@@ -12,7 +12,8 @@ type FontFaceProperty = import('lightningcss').FontFaceProperty
 type FontFaceStyle = Extract<FontFaceProperty, { type: 'font-style' }>['value']
 type FontWeight = import('lightningcss').FontWeight
 
-const origin = 'http://vite-plugin-subfont.test'
+/** Secure, as some APIs are missing from the pages of other origins, like `crypto.randomUUID`. */
+const origin = 'https://vite-plugin-subfont.test'
 
 /** The URL the build is served from: a relative base ('' or './') resolves against each page, so /. */
 export const baseURL = (base: string) =>

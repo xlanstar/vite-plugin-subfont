@@ -43,7 +43,8 @@ export async function scan(outDir: string, base: string, click?: string) {
   const browser = await launch()
   try {
     // Reduced motion shows each animation's end state at once.
-    const context = await browser.newContext({ reducedMotion: 'reduce' })
+    // Service workers would answer the pages' requests before the route does.
+    const context = await browser.newContext({ reducedMotion: 'reduce', serviceWorkers: 'block' })
     await context.route('**/*', (route) => serve(route, outDir, baseURL))
     await context.addInitScript(recordCanvasText)
     const page = await context.newPage()

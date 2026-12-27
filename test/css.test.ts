@@ -9,11 +9,11 @@ const face = (descriptors: string) => `@font-face{font-family:F;src:url(f.woff2)
 
 describe('baseURL', () => {
   test.for([
-    ['/', 'http://vite-plugin-subfont.test/'],
-    ['/docs/', 'http://vite-plugin-subfont.test/docs/'],
+    ['/', 'https://vite-plugin-subfont.test/'],
+    ['/docs/', 'https://vite-plugin-subfont.test/docs/'],
     // Relative bases resolve against each page.
-    ['', 'http://vite-plugin-subfont.test/'],
-    ['./', 'http://vite-plugin-subfont.test/'],
+    ['', 'https://vite-plugin-subfont.test/'],
+    ['./', 'https://vite-plugin-subfont.test/'],
     ['https://cdn.test/app/', 'https://cdn.test/app/'],
   ])('serves the base "%s" from %s', ([base, expected]) => {
     expect(baseURL(base).href).toBe(expected)
@@ -35,7 +35,7 @@ describe('relativeURL', () => {
 
   test('keeps the other URLs whole', () => {
     expect(relativeURL(new URL('/other/a.woff2', base), base)).toBe(
-      'http://vite-plugin-subfont.test/other/a.woff2',
+      'https://vite-plugin-subfont.test/other/a.woff2',
     )
     expect(relativeURL(new URL('https://fonts.test/a.woff2?v=1', base), base)).toBe(
       'https://fonts.test/a.woff2',

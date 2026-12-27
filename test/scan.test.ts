@@ -354,6 +354,30 @@ describe('scan', () => {
     expect(textIn(result, 'F')).toBe('ab')
   })
 
+  test('loads the pages in a secure context, as they are once deployed', async () => {
+    const script = 'crypto.randomUUID();document.body.append(isSecureContext?"a":"b")'
+    expect(await drawn(`<script>${script}</script>`)).toBe('a')
+  })
+
+  test('loads the pages from the build, not from their service worker', async () => {
+    const css = 'body{font-family:F}'
+    const result = await scanFiles({
+      // Draws "c" once the worker controls the pages, had it been registered.
+      'index.html': html(
+        '<script>navigator.serviceWorker.register("/sw.js").then(async (worker) => {' +
+          'if (worker) { await navigator.serviceWorker.ready; document.body.append("c") }' +
+          '})</script>a',
+        css,
+      ),
+      'page.html': html('b', css),
+      'sw.js':
+        'onactivate = (event) => event.waitUntil(clients.claim());' +
+        'onfetch = (event) => event.respondWith(new Response("<body style=font-family:F>d", ' +
+        '{ headers: { "content-type": "text/html" } }))',
+    })
+    expect(textIn(result, 'F')).toBe('ab')
+  })
+
   test('goes on when a page requests a URL that is not well encoded', async () => {
     expect(await drawn('a<img src="/100%.png">')).toBe('a')
   })
