@@ -13,8 +13,8 @@ export interface IncludeEntry {
   /** The @font-face `font-family` names that keep them. Every family by default. */
   family?: string | string[]
   /**
-   * The weights they are drawn at: the faces of other weights don't keep them, and variable
-   * fonts' `wght` axis narrows to them. Every weight by default.
+   * The weights they are drawn at: the faces of these weights keep them, as do the nearest ones,
+   * and variable fonts' `wght` axis narrows to them. Every weight by default.
    */
   weight?: number | [min: number, max: number]
 }
