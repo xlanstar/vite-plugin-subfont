@@ -115,6 +115,9 @@ interface KnownFace extends Omit<Face, 'weight' | 'stretch'> {
   axisRanges: { wght: Range; wdth: Range }
 }
 
+/** The font properties faces are matched to. */
+type MatchedProps = ReturnType<typeof parseFontProps>['props']
+
 /** Per font file: characters, features, and the values each axis is drawn at (null: keep the axis). */
 interface FileUsage {
   chars: Set<number>
@@ -373,8 +376,8 @@ function addDrawn(
 
 /**
  * Drops the files only downloaded for characters they lack: without their faces, the browser
- * falls back as before, unless they were the only faces of their style or weight covering a
- * character, as it then turns to the family's others. Those are kept, with no characters.
+ * falls back as before, unless they were the only faces of their style or weight, as it then
+ * turns to the family's others. One of those is kept, with no characters.
  * Returns the files dropped and the usage without them.
  */
 function dropUndrawn(
@@ -387,30 +390,31 @@ function dropUndrawn(
   const dropped = new Set(
     [...usage].filter(([url, used]) => !used.chars.size && droppable(url)).map(([url]) => url),
   )
+  // Each pass keeps at least one more file, or is the last.
   while (dropped.size) {
-    const without = attribute(
-      texts,
-      known.filter((face) => !dropped.has(face.url)),
-      files,
+    const left = known.filter((face) => !dropped.has(face.url))
+    const without = attribute(texts, left, files)
+    const needed = movedCharacters(picks, without.picks).flatMap(({ props, cp }) =>
+      props.families
+        // The families that may have drawn it without the faces dropped.
+        .filter((family) => left.some((face) => face.family === family && draws(face, files, cp)))
+        .map((family) => matchFaces(known, family, props))
+        .filter((matched) => matched.every((face) => dropped.has(face.url)))
+        .map(([face]) => face.url),
     )
-    const moved = movedCharacters(picks, without.picks)
-    if (!moved.length) return { usage: without.usage, dropped }
-    for (const { families, cp } of moved) {
-      for (const face of known) {
-        if (families.includes(face.family) && covers(face, cp)) dropped.delete(face.url)
-      }
-    }
+    if (!needed.length) return { usage: without.usage, dropped }
+    for (const url of needed) dropped.delete(url)
   }
   return { usage, dropped }
 }
 
-/** The characters drawn with another font file than before, and the font families of their text. */
+/** The characters drawn with another font file than before, and the font properties of their text. */
 function movedCharacters(before: Picks, after: Picks) {
-  const moved: { families: string[]; cp: number }[] = []
+  const moved: { props: MatchedProps; cp: number }[] = []
   for (const [key, chars] of after) {
-    const { families } = parseFontProps(key).props
+    const { props } = parseFontProps(key)
     for (const [cp, url] of chars) {
-      if (before.get(key)!.get(cp) !== url) moved.push({ families, cp })
+      if (before.get(key)!.get(cp) !== url) moved.push({ props, cp })
     }
   }
   return moved
@@ -561,6 +565,9 @@ function addUsage(usage: Usage, added: Usage) {
 
 const covers = (face: KnownFace, cp: number) =>
   face.ranges.some(([from, to]) => from <= cp && cp <= to)
+
+const draws = (face: KnownFace, files: Map<string, FontFile>, cp: number) =>
+  covers(face, cp) && files.get(face.url)!.font.unicodes.has(cp)
 
 /**
  * A family's faces the browser matches to font properties (the width, then the style, then the

@@ -246,6 +246,45 @@ describe('subset, attributing text to faces', () => {
     expect(kept).toEqual({ 'bold.woff2': 'A', 'next.woff2': 'a' })
   })
 
+  // Dropping the bold face would draw the text it doesn't cover with the regular one.
+  test('keeps a face that draws nothing but keeps the text it does not cover from another', async () => {
+    const { kept } = await run({
+      fonts: { 'regular.woff2': latin, 'bold.woff2': serifOpsz },
+      faces: [
+        face('regular.woff2', { weight: '400' }),
+        face('bold.woff2', { weight: '700', unicodeRange: 'U+4E00-9FFF' }),
+      ],
+      texts: [[{ weight: '700' }, 'a中']],
+    })
+    expect(kept).toEqual({ 'bold.woff2': '' })
+  }, 5000)
+
+  test('keeps one such face, of the family that would draw the text', async () => {
+    const { kept } = await run({
+      fonts: {
+        'regular.woff2': latin,
+        'bold-1.woff2': serifOpsz,
+        'bold-2.woff2': cyrillic,
+        'next-regular.woff2': cyrillic,
+        'next-bold.woff2': serifOpsz,
+      },
+      faces: [
+        face('regular.woff2', { weight: '400' }),
+        face('bold-1.woff2', { weight: '700', unicodeRange: 'U+4E00-9FFF' }),
+        face('bold-2.woff2', { weight: '700', unicodeRange: 'U+4E00-9FFF' }),
+        // Has no `a` at any weight, so its bold face keeps no text from another.
+        face('next-regular.woff2', { family: 'G', weight: '400', unicodeRange: 'U+400-4FF' }),
+        face('next-bold.woff2', { family: 'G', weight: '700', unicodeRange: 'U+4E00-9FFF' }),
+      ],
+      texts: [[{ family: 'F, G', weight: '700' }, 'a中']],
+    })
+    expect(kept).toEqual({
+      'bold-1.woff2': '(dropped)',
+      'bold-2.woff2': '',
+      'next-bold.woff2': '(dropped)',
+    })
+  }, 5000)
+
   test('leaves alone the fonts that are not used', async () => {
     const { results } = await run({
       fonts: { 'a.woff2': latin, 'b.woff2': cyrillic },
