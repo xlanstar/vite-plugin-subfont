@@ -291,6 +291,27 @@ describe('scan', () => {
     expect(textIn(result, 'P')).toBe('b')
   })
 
+  test('reads what fields draw rather than their value', async () => {
+    const undrawn = ['checkbox', 'radio', 'range', 'color', 'hidden', 'image']
+    const cases: [body: string, expected: string][] = [
+      [undrawn.map((type) => `<input type="${type}">`).join(''), ''],
+      [undrawn.map((type) => `<input type="${type}" value="7">`).join(''), ''],
+      // The ellipsis that may cut a file's name.
+      ['<input type="file">', '….'],
+      ['<input type="submit">', 'Submit'],
+      ['<input type="reset">', 'Reset'],
+      ['<input type="submit" value="ab"><input type="reset" value="">', 'ab'],
+      ['<input type="button" value="ab"><input type="button">', 'ab'],
+      // Bullets, also for the text users will type, but not for the placeholder.
+      ['<input type="password" value="ab">', '•'],
+      ['<input type="password" placeholder="ab">', 'ab•'],
+    ]
+    const css = 'input{font-family:inherit}'
+    expect(await drawnEach(cases.map(([body]) => ({ body, css })))).toEqual(
+      cases.map(([, expected]) => sortedChars(expected)),
+    )
+  })
+
   test('reads the options of selects, which may be chosen', async () => {
     const body =
       '<select><option>a<option label="b">c<optgroup><option>d</optgroup></select>' +

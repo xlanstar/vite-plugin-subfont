@@ -270,6 +270,18 @@ function collectText(): [string, string][] {
     const suffix = type in bullets ? ' ' : '. '
     return type === 'none' ? '' : counter(type) + suffix
   }
+  // The fields that show their value in another way, or not at all.
+  const undrawnValues = ['checkbox', 'radio', 'range', 'color', 'file', 'image']
+  const fieldText = (el: HTMLInputElement | HTMLTextAreaElement, style: CSSStyleDeclaration) => {
+    if (undrawnValues.includes(el.type)) return ''
+    // A bullet for each character of a password, typed ones too.
+    const mask = bullets[style.getPropertyValue('-webkit-text-security')]
+    if (mask) return mask
+    // Chromium's labels, in the scan's language.
+    if (el.type === 'submit' && !el.hasAttribute('value')) return 'Submit'
+    if (el.type === 'reset' && !el.hasAttribute('value')) return 'Reset'
+    return el.value
+  }
 
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -302,7 +314,8 @@ function collectText(): [string, string][] {
       )
     }
     if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) {
-      add(getComputedStyle(el), el.value, el)
+      const style = getComputedStyle(el)
+      add(style, fieldText(el, style), el)
       add(getComputedStyle(el, '::placeholder'), el.placeholder, el)
     }
     // A closed select draws the option chosen in its own font, though options aren't visible.
