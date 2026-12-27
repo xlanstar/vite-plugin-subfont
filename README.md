@@ -123,10 +123,10 @@ subfont({
   `!` globs exclude files from their entry. An entry needs either.
 - `family?: string | string[]` — the `font-family` names of the `@font-face` rules that keep
   them, matched case-insensitively. Every family by default. A name no rule has fails the build.
-- `weight?: number | [min, max]` — the weights they are drawn at. Each family's faces whose
-  `font-weight` meets them keep the characters (every face of the family when none does, as the
-  browser then picks the nearest), and variable fonts' `wght` axis narrows to them, or to the
-  values drawn on the pages too. Every weight by default.
+- `weight?: number | [min, max]` — the weights they are drawn at. In each style and width of a
+  family, the faces whose `font-weight` meets them keep the characters, as do the nearest ones,
+  which browsers draw the weights no face has with. Variable fonts' `wght` axis narrows to them,
+  or to the values drawn on the pages too. Every weight by default.
 
 Other axes (`wdth`, `opsz`, `ital`, `slnt` and custom ones) are always kept whole for these
 characters, as are both styles: entries don't say which they are drawn at.

@@ -323,33 +323,33 @@ describe('include, with the scan', () => {
 })
 
 describe('include entries with weights', () => {
-  // Faces of one family at single weights: an entry at 700 only reaches the 700 face, and one at
-  // 500, which no face has, every face, as the browser picks the nearest.
+  // Faces by their descriptors. Those of the entry's weights keep its characters, as do the ones
+  // browsers draw its other weights with, in each style and width: it says neither.
   test.for([
-    { weight: 700, kept: ['bold.woff2'] },
-    { weight: 500, kept: ['bold.woff2', 'regular.woff2'] },
-  ])('keeps the characters at $weight in the faces of that weight', async ({ weight, kept }) => {
+    { weight: [700, 700], faces: '400, 700', kept: '700' },
+    { weight: [500, 500], faces: '400, 700', kept: '400' },
+    { weight: [600, 600], faces: '400, 700', kept: '700' },
+    { weight: [400, 700], faces: '400, 900', kept: '400, 900' },
+    { weight: [400, 700], faces: '300, 500, 600, 800, 900', kept: '500, 600, 800' },
+    { weight: [700, 700], faces: '400, 700, 400 italic', kept: '400 italic, 700' },
+    { weight: [700, 700], faces: '400, 700, 400 normal 75%', kept: '400 normal 75%, 700' },
+  ] as const)('keeps the characters at $weight of $faces in $kept', async (entry) => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'subfont-'))
     try {
       const fonts = path.join(dir, 'fonts')
       await fs.mkdir(fonts)
       const inter =
         require.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')
-      const face = (url: string, weight: string) => ({
-        family: 'F',
-        style: 'normal',
-        weight,
-        stretch: 'auto',
-        unicodeRange: '',
-        url,
+      const faces = entry.faces.split(', ').map((name) => {
+        const [weight, style = 'normal', stretch = 'auto'] = name.split(' ')
+        return { family: 'F', style, weight, stretch, unicodeRange: '', url: `${name}.woff2` }
       })
-      const faces = [face('regular.woff2', '400'), face('bold.woff2', '700')]
       for (const { url } of faces) await fs.copyFile(inter, path.join(fonts, url))
       const results = await subset({
         faces: [],
         texts: new Map(),
         extra: {
-          texts: [{ chars: codePoints('Ab'), families: ['f'], weight: [weight, weight] }],
+          texts: [{ chars: codePoints('Ab'), families: ['f'], weight: entry.weight }],
           faces,
           features: [],
         },
@@ -360,7 +360,12 @@ describe('include entries with weights', () => {
         warn: () => {},
         info: () => {},
       })
-      expect(results.map((result) => path.basename(result.subset)).sort()).toEqual(kept)
+      expect(
+        results
+          .map((result) => path.basename(result.subset, '.woff2'))
+          .sort()
+          .join(', '),
+      ).toBe(entry.kept)
     } finally {
       await fs.rm(dir, { recursive: true, force: true })
     }

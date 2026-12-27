@@ -474,8 +474,7 @@ function include({ texts, features }: Extra, faces: KnownFace[], files: Map<stri
 
 /**
  * The faces of an entry's families (all of them by default) that its weights may be drawn with:
- * those whose weight range meets the entry's, or a family's every face when none does, as the
- * browser then picks the nearest weight.
+ * in each width and style, as it says neither, those the browser picks for any of its weights.
  */
 function entryFaces(
   faces: KnownFace[],
@@ -485,16 +484,15 @@ function entryFaces(
   const names = families?.map((family) => family.toLowerCase())
   const named = names ? faces.filter((face) => names.includes(face.family)) : faces
   if (!weight) return named
-  const byFamily = new Map<string, KnownFace[]>()
-  for (const face of named) {
-    byFamily.set(face.family, [...(byFamily.get(face.family) ?? []), face])
-  }
-  return [...byFamily.values()].flatMap((family) => {
-    const weighted = family.filter(
-      (face) => face.weight[0] <= weight[1] && weight[0] <= face.weight[1],
-    )
-    return weighted.length ? weighted : family
-  })
+  const [min, max] = weight
+  const weights = Array.from({ length: Math.ceil(max - min) + 1 }, (_, i) => Math.min(min + i, max))
+  return groupFaces(named, ({ family, stretch, style }) => [family, stretch, style]).flatMap(
+    (group) => [
+      ...new Set(
+        weights.flatMap((weight) => nearest(group, (face) => weightDistance(face.weight, weight))),
+      ),
+    ],
+  )
 }
 
 /** Adds the values an axis is drawn at; null keeps the axis whole, whatever else is drawn. */
