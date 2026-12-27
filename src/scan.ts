@@ -249,18 +249,19 @@ function collectText(): [string, string][] {
     const lang = language(el)
     return autoQuotes.find(([languages]) => languages.test(lang))?.[1] ?? '“”‘’'
   }
-  // CSS `content`: its strings, attr() values, counters and quotes.
+  // CSS `content`: its strings, attr() values, counters and quotes, but not the strings of its
+  // images nor its alternative text, after a slash.
   const content = (value: string, el: Element, quotesValue = 'none'): string =>
     [
       ...value.matchAll(
-        /"((?:[^"\\]|\\.)*)"|attr\(\s*([\w-]+)\s*\)|counters?\(\s*[^\s,)]+\s*(?:,\s*"((?:[^"\\]|\\.)*)"\s*)?(?:,\s*([\w-]+)\s*)?\)|(?:open|close)-quote/g,
+        /(?:url|type)\("(?:[^"\\]|\\.)*"\)|\/ (?:"|counter)[^]*|"((?:[^"\\]|\\.)*)"|attr\(\s*([\w-]+)\s*\)|counters?\(\s*[^\s,)]+\s*(?:,\s*"((?:[^"\\]|\\.)*)"\s*)?(?:,\s*([\w-]+)\s*)?\)|(?:open|close)-quote/g,
       ),
     ]
       .map(([token, string, attr, separator = '', type = 'decimal']) => {
         if (string !== undefined) return unescape(string)
         if (attr) return el.getAttribute(attr) ?? ''
         if (token.startsWith('counter')) return unescape(separator) + counter(type)
-        return quotes(quotesValue, el)
+        return token.endsWith('-quote') ? quotes(quotesValue, el) : ''
       })
       .join('')
   // List markers without `content`: a counter style, or a "string".

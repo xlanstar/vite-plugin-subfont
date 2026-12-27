@@ -195,6 +195,28 @@ describe('scan', () => {
     expect(await drawn('<a data-label="yz"></a><b></b>', css)).toBe(sortedChars('x“"yz→'))
   })
 
+  test('leaves out the images of `content`, and the alternative text', async () => {
+    const cases = {
+      'url(icon.svg) "a"': 'a',
+      [String.raw`url("i\"c).svg") "a"`]: 'a',
+      'image-set("b.png" 1x type("image/png")) "a"': 'a',
+      'linear-gradient(color(srgb 1 0 0 / 0.5), red) "a"': 'a',
+      '"★" / "star"': '★',
+      '"★" / counter(a) "star"': '★',
+      '"★" / ""': '★',
+      // Inside a string, they are text.
+      '"/" "url(b)" / "c"': '/url(b)',
+    }
+    expect(
+      await drawnEach(
+        Object.keys(cases).map((content) => ({
+          body: '<p></p>',
+          css: `p::before{content:${content}}`,
+        })),
+      ),
+    ).toEqual(Object.values(cases).map(sortedChars))
+  })
+
   test('keeps the characters of counters', async () => {
     const cases = {
       '"§" counter(a) ")"': '§)0123456789',
